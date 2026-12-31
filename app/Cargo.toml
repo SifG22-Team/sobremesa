@@ -1,6 +1,6 @@
 [package]
 name = "sobremesa"
-description = "El solitario de siempre, con cristal y luz, para Windows, macOS y Linux."
+description = "El Solitario y el Spider de siempre, con cristal y luz, para Windows, macOS y Linux."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

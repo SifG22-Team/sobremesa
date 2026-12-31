@@ -1,9 +1,9 @@
 use nucleo::baraja::{Azar, Carta};
-use nucleo::salida::{buscar, con_salida, Salida};
-use nucleo::solitario::{Jugada, Mesa, Partida, Puntos, Reglas, Sitio};
+use nucleo::partida::{Jugada, Mesa, Partida, Puntos, Reglas, Sitio};
+use nucleo::salida::{buscar, con_salida, Empeno, Salida};
 
-const UNA: Reglas = Reglas { robar: 1, puntos: Puntos::Normal };
-const TRES: Reglas = Reglas { robar: 3, puntos: Puntos::Normal };
+const UNA: Reglas = Reglas::Solitario { robar: 1, puntos: Puntos::Normal };
+const TRES: Reglas = Reglas::Solitario { robar: 3, puntos: Puntos::Normal };
 
 fn todas(mesa: &Mesa) -> Vec<Carta> {
     let mut cartas: Vec<Carta> = mesa.mazo.iter().chain(&mesa.descarte).copied().collect();
@@ -28,10 +28,9 @@ fn comprobar(mesa: &Mesa) {
 }
 
 fn permitidas(p: &Partida) -> Vec<Jugada> {
-    let sitios = || (0..7).map(Sitio::Columna).chain((0..4).map(Sitio::Base)).chain([Sitio::Descarte]);
     let mut lista = vec![Jugada::Robar];
-    for de in sitios() {
-        for a in sitios() {
+    for de in p.mesa().sitios() {
+        for a in p.mesa().sitios() {
             lista.extend((1..=13).map(|cuantas| Jugada::Mover { de, a, cuantas }));
         }
     }
@@ -56,7 +55,7 @@ fn el_reparto_es_el_de_siempre() {
 #[test]
 fn jugando_al_azar_no_se_rompe_y_se_deshace_entera() {
     for numero in 0..60 {
-        for reglas in [UNA, TRES, Reglas { robar: 3, puntos: Puntos::Vegas }] {
+        for reglas in [UNA, TRES, Reglas::Solitario { robar: 3, puntos: Puntos::Vegas }] {
             let mut p = Partida::new(numero, reglas);
             let mut azar = Azar::new(numero + 1000);
             let mut pasos = vec![(p.mesa().clone(), p.puntos())];
@@ -99,10 +98,10 @@ fn lo_que_no_vale_no_cambia_nada() {
 
 #[test]
 fn el_mazo_da_la_vuelta_en_el_mismo_orden() {
-    for reglas in [UNA, TRES] {
+    for (reglas, robos) in [(UNA, 24), (TRES, 8)] {
         let mut p = Partida::new(11, reglas);
         let mazo = p.mesa().mazo.clone();
-        for _ in 0..24 / reglas.robar {
+        for _ in 0..robos {
             assert!(p.jugar(Jugada::Robar));
         }
         assert!(p.mesa().mazo.is_empty());
@@ -114,7 +113,7 @@ fn el_mazo_da_la_vuelta_en_el_mismo_orden() {
 #[test]
 fn en_vegas_los_repasos_se_acaban() {
     for (robar, vueltas) in [(1, 1), (3, 3)] {
-        let mut p = Partida::new(5, Reglas { robar, puntos: Puntos::Vegas });
+        let mut p = Partida::new(5, Reglas::Solitario { robar, puntos: Puntos::Vegas });
         assert_eq!(p.puntos(), -52);
         let mut robos = 0;
         while p.jugar(Jugada::Robar) {
@@ -138,7 +137,7 @@ fn las_salidas_ganan_de_verdad() {
     for reglas in [UNA, TRES] {
         let mut desde = 0;
         for _ in 0..25 {
-            let (numero, jugadas) = con_salida(desde, reglas.robar);
+            let (numero, jugadas) = con_salida(desde, reglas);
             let mut p = Partida::new(numero, reglas);
             for (i, &j) in jugadas.iter().enumerate() {
                 assert!(p.jugar(j), "partida {numero}, jugada {i}: {j:?} no vale");
@@ -153,12 +152,12 @@ fn las_salidas_ganan_de_verdad() {
 
 #[test]
 fn a_mitad_de_partida_tambien_encuentra_la_salida() {
-    let (numero, jugadas) = con_salida(100, 1);
+    let (numero, jugadas) = con_salida(100, UNA);
     let mut p = Partida::new(numero, UNA);
     for &j in &jugadas[..jugadas.len() / 2] {
         p.jugar(j);
     }
-    let Salida::Si(resto) = buscar(p.mesa(), 1, 200_000) else { panic!("había salida y no la ve") };
+    let Salida::Si(resto) = buscar(p.mesa(), UNA, Empeno::Mucho, &|| true) else { panic!("había salida y no la ve") };
     resto.iter().for_each(|&j| assert!(p.jugar(j)));
     assert!(p.ganada());
 }
@@ -168,7 +167,7 @@ fn completar_acaba_la_partida() {
     for reglas in [UNA, TRES] {
         let mut acabadas = 0;
         for desde in (0..400).step_by(20) {
-            let (numero, jugadas) = con_salida(desde, reglas.robar);
+            let (numero, jugadas) = con_salida(desde, reglas);
             let mut p = Partida::new(numero, reglas);
             let mut resto = None;
             for &j in &jugadas {
@@ -177,7 +176,7 @@ fn completar_acaba_la_partida() {
                     break;
                 }
                 // Robando de una en una, con todo destapado siempre se puede acabar.
-                assert!(reglas.robar == 3 || p.mesa().tapadas() > 0);
+                assert!(reglas == TRES || p.mesa().tapadas() > 0);
                 p.jugar(j);
             }
             let Some(resto) = resto else { continue };
@@ -193,7 +192,7 @@ fn completar_acaba_la_partida() {
 
 #[test]
 fn rehacer_devuelve_lo_deshecho() {
-    let (numero, jugadas) = con_salida(3, 3);
+    let (numero, jugadas) = con_salida(3, TRES);
     let mut p = Partida::new(numero, TRES);
     let mitad = jugadas.len() / 2;
     jugadas[..mitad].iter().for_each(|&j| assert!(p.jugar(j)));
@@ -221,8 +220,8 @@ fn rehacer_devuelve_lo_deshecho() {
 
 #[test]
 fn la_partida_guardada_es_la_misma() {
-    for reglas in [UNA, TRES, Reglas { robar: 3, puntos: Puntos::Vegas }, Reglas { robar: 1, puntos: Puntos::Ninguno }]
-    {
+    let otras = [(3, Puntos::Vegas), (1, Puntos::Ninguno)].map(|(robar, puntos)| Reglas::Solitario { robar, puntos });
+    for reglas in [UNA, TRES].into_iter().chain(otras) {
         let mut azar = Azar::new(5);
         for numero in 0..30 {
             let mut p = Partida::new(numero, reglas);
@@ -255,6 +254,7 @@ fn la_partida_guardada_es_la_misma() {
         "5 1 normal 0 0 0/0:C0>C1",
         "5 1 normal 3 0 9/0:R",
         "5 1 normal 0 0 0/0:B0>C0>1",
+        "5 1 normal 0 0 0/0:B7>C70>1",
     ] {
         assert!(Partida::leida(malo).is_none(), "ha colado «{malo}»");
     }

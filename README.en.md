@@ -4,7 +4,7 @@
 
 # Sobremesa
 
-**The solitaire you remember, made of glass and light.<br>Windows, macOS and Linux.**
+**The Solitaire and Spider you remember, made of glass and light.<br>Windows, macOS and Linux.**
 
 [Install](#install) &nbsp;·&nbsp; [Play](#play) &nbsp;·&nbsp; [Good to know](#good-to-know) &nbsp;·&nbsp; [Español](README.md)
 
@@ -14,23 +14,29 @@
 
 </div>
 
-Classic Klondike, the one that used to come with your computer, rebuilt from scratch: cards with weight, tables that light up and an
-ending worth winning for. No ads, no account, no rush. *Sobremesa* is Spanish for the time you spend at the table after a meal, which
-is when the cards come out.
+The two card games that used to come with your computer, rebuilt from scratch: cards with weight, tables that light up and an ending
+worth winning for. No ads, no account, no rush. *Sobremesa* is Spanish for the time you spend at the table after a meal, which is when
+the cards come out.
 
 ## What's in it
 
+- **Two games in one.** Solitaire (Klondike), drawing one card or three, and Spider, with one, two or four suits. Switch whenever you
+  like: the game you leave waits exactly where it was.
 - **Every deal can be won.** The game finds a solution before dealing. While you play, a dot in the top bar tells you whether yours
-  still has a way out.
+  still has a way out. In four-suit Spider, the hard one, it sometimes can't tell, and says so.
 - **Hints that explain.** They say what to move and why, and the card shows you the way. If you've hit a dead end, it tells you how many
   moves to undo and takes you there.
 - **Autocomplete.** Once everything is face up, it finishes the game for you. If you give up earlier, the computer can finish it so you
   can see how it was done; that one doesn't count.
-- **A new game every day**, the same for everyone, with a calendar and your streak.
-- **Your records:** wins, streaks, best time, highest score and fewest moves.
+- **A new deal every day** in each game, the same for everyone, with a calendar and your streak.
+- **Your records** for each way of playing: wins, streaks, best time, highest score and fewest moves.
 - **Saves itself.** Close it whenever you like and pick up where you left off.
 - **Updates itself.** It downloads the new version, checks it, and switches over when you close it. You can turn this off.
 - **Yours.** No account, no telemetry. The only thing it does online is check GitHub for a new version.
+
+<div align="center">
+<img src="docs/img/spider.webp" width="900" alt="Left, a four-suit Spider game with two finished runs; right, the panel to choose a game">
+</div>
 
 ### Six tables, three decks
 
@@ -63,22 +69,24 @@ From then on it updates itself. With the `.deb` it lets you know and you choose 
 
 ## Play
 
-Drag the cards, or click one to send it to its best spot. Right-click sends every card that can go up to the foundations.
+Drag the cards, or click one to send it to its best spot. In Solitaire, right-click sends every card that can go up to the foundations.
+To switch games, click the icon at the top left or press `J`.
 
 | Key | | Key | |
 |---|---|---|---|
-| `Space` | draw | `N` | new game |
+| `Space` | draw or deal | `N` | new game |
 | `H` | hint | `R` | replay this one |
 | `A` | autocomplete | `D` | game of the day |
 | `Ctrl` `Z` | undo | `E` | your records |
 | `Ctrl` `Y` | redo | `M` · `B` | change table · deck |
 | `F1` | how to play | `S` | sound |
-| `F10` | menus from the keyboard | `F11` | full screen |
+| `J` | switch games | `F11` | full screen |
+| `F10` | menus from the keyboard | | |
 
 On a Mac, undo is `⌘` `Z` and redo is `⇧` `⌘` `Z`.
 
-Under **Opciones** (options) you can draw one card or three, pick standard, Vegas or no scoring, and decide how much the game does on
-its own.
+Under **Opciones** (options) you can draw one card or three and pick standard, Vegas or no scoring; in Spider, that is where you choose
+the suits. In both, you decide how much the game does on its own.
 
 ## Good to know
 
@@ -89,7 +97,7 @@ its own.
 - **Your records** live in `%APPDATA%\Sobremesa`, `~/Library/Application Support/Sobremesa` or `~/.config/sobremesa`. They are plain
   text files: copy them to take them to another computer.
 
-> **Version 0.3.** Built and tested on Windows 11 ARM64. On macOS and Linux it passes automated tests that open and use it for real, but
+> **Version 0.4.** Built and tested on Windows 11 ARM64. On macOS and Linux it passes automated tests that open and use it for real, but
 > we haven't played it there every day yet. If something breaks, [let us know](../../issues).
 
 ## Building it

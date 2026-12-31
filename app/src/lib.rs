@@ -9,6 +9,7 @@ pub mod cuadro;
 pub mod escena;
 mod fiesta;
 pub mod interfaz;
+pub mod juego;
 pub mod marcas;
 pub mod marco;
 pub mod memoria;

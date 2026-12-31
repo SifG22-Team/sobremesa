@@ -1,8 +1,9 @@
 //! Lo que se elige una vez y se recuerda para las siguientes.
 
 use crate::arte::{Baraja, Mesa};
+use crate::juego::Juego;
 use crate::memoria::{claves, Carpeta};
-use nucleo::solitario::{Puntos, Reglas};
+use nucleo::partida::{Puntos, Reglas};
 use std::fmt::Write;
 
 const ARCHIVO: &str = "ajustes.txt";
@@ -40,24 +41,32 @@ impl Interruptor {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Ajustes {
+    pub juego: Juego,
     pub robar: u8,
     pub puntos: Puntos,
+    /// Los palos del Spider: 1, 2 o 4.
+    pub palos: u8,
     pub baraja: Baraja,
     pub mesa: Mesa,
     pub(crate) encendidos: [bool; 6],
     /// Tamaño de la ventana al cerrar, sin contar la escala de la pantalla, y si estaba maximizada.
     pub ventana: Option<(u32, u32, bool)>,
+    /// Los ajustes son de cuando solo había un juego. No se guarda.
+    pub estrena: bool,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
         Ajustes {
+            juego: Juego::Solitario,
             robar: 1,
             puntos: Puntos::Normal,
+            palos: 1,
             baraja: Baraja::Clasica,
             mesa: Mesa::Tapete,
             encendidos: [true, true, false, false, true, true],
             ventana: None,
+            estrena: false,
         }
     }
 }
@@ -75,7 +84,10 @@ impl Ajustes {
     }
 
     pub fn reglas(&self) -> Reglas {
-        Reglas { robar: self.robar, puntos: self.puntos }
+        match self.juego {
+            Juego::Solitario => Reglas::Solitario { robar: self.robar, puntos: self.puntos },
+            Juego::Spider => Reglas::Spider { palos: self.palos },
+        }
     }
 
     pub fn leer(carpeta: &Carpeta) -> Self {
@@ -87,10 +99,17 @@ impl Ajustes {
     }
 
     fn entender(texto: &str) -> Self {
-        let mut ajustes = Ajustes::default();
+        let mut ajustes = Ajustes { estrena: !texto.is_empty(), ..Ajustes::default() };
         for (clave, valor) in claves(texto) {
             let interruptor = Interruptor::TODOS.into_iter().find(|i| i.clave() == clave);
             match (clave, valor) {
+                ("juego", v) => {
+                    ajustes.estrena = false;
+                    ajustes.juego = Juego::TODOS.into_iter().find(|j| j.nombre() == v).unwrap_or(ajustes.juego);
+                }
+                ("palos", "1") => ajustes.palos = 1,
+                ("palos", "2") => ajustes.palos = 2,
+                ("palos", "4") => ajustes.palos = 4,
                 ("robar", "1") => ajustes.robar = 1,
                 ("robar", "3") => ajustes.robar = 3,
                 ("puntos", v) => ajustes.puntos = PUNTOS.iter().find(|p| p.1 == v).map_or(ajustes.puntos, |p| p.0),
@@ -119,8 +138,10 @@ impl Ajustes {
     fn escrito(&self) -> String {
         let puntos = PUNTOS.iter().find(|p| p.0 == self.puntos).expect("están todas").1;
         let mut texto = format!(
-            "robar = {}\npuntos = {puntos}\nbaraja = {}\nmesa = {}\n",
+            "juego = {}\nrobar = {}\npuntos = {puntos}\npalos = {}\nbaraja = {}\nmesa = {}\n",
+            self.juego.nombre(),
             self.robar,
+            self.palos,
             self.baraja.nombre(),
             self.mesa.nombre()
         );
@@ -144,12 +165,15 @@ fn se_lee_lo_que_se_guarda() {
                     n += 1;
                     let encendidos = [0, 1, 2, 3, 4, 5].map(|b| n >> b & 1 == 1);
                     let ventana = (n % 3 > 0).then_some((640 + n, 480, n % 3 == 1));
-                    let ajustes = Ajustes { robar, puntos, baraja, mesa, encendidos, ventana };
+                    let (juego, palos) = (Juego::TODOS[n as usize % 2], [1, 2, 4][n as usize % 3]);
+                    let ajustes =
+                        Ajustes { juego, robar, puntos, palos, baraja, mesa, encendidos, ventana, estrena: false };
                     assert_eq!(Ajustes::entender(&ajustes.escrito()), ajustes);
                 }
             }
         }
     }
     let raro = "cualquier\ncosa = 7\nbaraja = de nadie\nrobar = 9\nventana = 3 a\nsonido = quizá";
-    assert_eq!(Ajustes::entender(raro), Ajustes::default());
+    assert_eq!(Ajustes::entender(raro), Ajustes { estrena: true, ..Ajustes::default() });
+    assert_eq!(Ajustes::entender(""), Ajustes::default());
 }

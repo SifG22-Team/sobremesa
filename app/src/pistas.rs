@@ -1,8 +1,10 @@
 //! Las pistas: qué conviene hacer ahora y cómo contarlo.
 
-use crate::escena::{Escena, Orden, Sonido, Visto};
+use crate::escena::{Escena, Orden, Sonido};
+use crate::juego::Juego;
+use nucleo::baraja::Carta;
+use nucleo::partida::{Jugada, Reglas, Sitio};
 use nucleo::salida::Salida;
-use nucleo::solitario::{Jugada, Sitio};
 
 /// La jugada que se está enseñando.
 pub(crate) struct Pista {
@@ -26,9 +28,9 @@ impl Escena {
         if self.partida.ganada() {
             return;
         }
-        let (jugadas, seguro) = match &self.salida {
+        let (jugadas, seguro) = match self.salida() {
             Some(Salida::Si(jugadas)) => (jugadas.clone(), true),
-            Some(Salida::No) if self.camino.contains(&Visto::Si) => {
+            Some(Salida::No) if self.camino.iter().any(|s| matches!(s, Some(Salida::Si(_)))) => {
                 // No hay jugada buena: lo útil es saber hasta dónde volver.
                 return self.contar_que_no();
             }
@@ -48,7 +50,7 @@ impl Escena {
 
     /// La jugada que asomaría en un destello, si se conoce una buena.
     pub(crate) fn proxima(&self) -> Option<Jugada> {
-        match &self.salida {
+        match self.salida() {
             Some(Salida::Si(jugadas)) => jugadas.first().copied(),
             _ => None,
         }
@@ -56,6 +58,9 @@ impl Escena {
 
     /// Sin saber si lleva a ganar, la jugada que más promete.
     fn tanteo(&self) -> Option<Jugada> {
+        if self.juego() == Juego::Spider {
+            return self.tanteo_de_spider();
+        }
         let mesa = self.partida.mesa();
         let origenes = || (0..7).map(Sitio::Columna).chain([Sitio::Descarte]);
         let segura = origenes().find_map(|de| {
@@ -82,14 +87,55 @@ impl Escena {
             .or_else(|| Some(Jugada::Robar).filter(|j| self.partida.vale(*j)))
     }
 
+    /// Alargar una escalera de su palo, destapar o vaciar una columna; y si no hay nada de eso, repartir.
+    fn tanteo_de_spider(&self) -> Option<Jugada> {
+        let mesa = self.partida.mesa();
+        let n = mesa.columnas.len();
+        let mut mejor: Option<(i32, Jugada)> = None;
+        for (de, a) in (0..n).flat_map(|de| (0..n).map(move |a| (de, a))) {
+            let columna = &mesa.columnas[de];
+            for cuantas in 1..=columna.vistas.len() {
+                let (desde, jugada) =
+                    (Sitio::Columna(de), Jugada::Mover { de: Sitio::Columna(de), a: Sitio::Columna(a), cuantas });
+                if !self.partida.vale(jugada) {
+                    continue;
+                }
+                let entera = columna.vistas.len() == cuantas;
+                let crece = self.seguiria(desde, cuantas, a).saturating_sub(cuantas) as i32;
+                let parte = self.partida.coger(desde, cuantas + 1).is_some();
+                let vale = crece * 2 + if crece > 0 { 12 } else { 0 } - if parte { 25 } else { 0 }
+                    + match (entera, columna.tapadas.is_empty()) {
+                        (true, false) => 20,
+                        (true, true) => 10,
+                        _ => 0,
+                    }
+                    - if mesa.columnas[a].vistas.is_empty() { 18 } else { 0 };
+                if mejor.is_none_or(|(m, _)| vale > m) {
+                    mejor = Some((vale, jugada));
+                }
+            }
+        }
+        let repartir = Some(Jugada::Robar).filter(|j| self.partida.vale(*j));
+        mejor.filter(|(vale, _)| *vale > 0).map(|(_, j)| j).or(repartir).or(mejor.map(|(_, j)| j))
+    }
+
+    /// Con un solo palo no hace falta decir cuál.
+    fn nombre(&self, c: &Carta) -> String {
+        match self.partida.reglas {
+            Reglas::Spider { palos: 1 } => c.nombre_sin_palo().to_owned(),
+            _ => c.nombre(),
+        }
+    }
+
     /// Lo que hay que hacer, con palabras. Mira también lo que viene después.
     pub(crate) fn explicar(&self, jugadas: &[Jugada]) -> String {
         match jugadas[0] {
+            Jugada::Robar if self.juego() == Juego::Spider => "Reparte: una carta más en cada columna".to_owned(),
             Jugada::Robar => self.explicar_robar(jugadas),
             Jugada::Mover { de, a, cuantas } => {
                 let pila = self.pila(de);
-                let carta = pila[pila.len() - cuantas].nombre();
-                let sobre = self.pila(a).last().map(|c| c.nombre());
+                let carta = self.nombre(&pila[pila.len() - cuantas]);
+                let sobre = self.pila(a).last().map(|c| self.nombre(c));
                 let hecho = match (de, a, sobre) {
                     (_, Sitio::Base(_), _) => format!("Sube {carta} a su base"),
                     (Sitio::Base(_), _, Some(otra)) => format!("Baja {carta} de su base sobre {otra}"),
@@ -98,12 +144,14 @@ impl Escena {
                     (_, _, None) if cuantas > 1 => format!("Lleva {carta} y lo que tiene encima a la columna vacía"),
                     (_, _, None) => format!("Lleva {carta} a la columna vacía"),
                 };
-                let porque = match de {
-                    Sitio::Columna(i) if self.pila(de).len() == cuantas => {
-                        if self.partida.mesa().columnas[i].tapadas.is_empty() {
-                            ": dejas un hueco para un rey"
-                        } else {
-                            ": destapas una carta"
+                let spider = self.juego() == Juego::Spider;
+                let porque = match (de, a) {
+                    (_, Sitio::Columna(a)) if self.seguiria(de, cuantas, a) == 13 => ": completas la escalera",
+                    (Sitio::Columna(i), _) if self.pila(de).len() == cuantas => {
+                        match (self.partida.mesa().columnas[i].tapadas.is_empty(), spider) {
+                            (false, _) => ": destapas una carta",
+                            (true, false) => ": dejas un hueco para un rey",
+                            (true, true) => ": dejas una columna vacía",
                         }
                     }
                     _ => "",

@@ -1,9 +1,10 @@
 //! Lo que hay que pintar en un momento dado, de abajo arriba: la mesa, las cartas y las chispas.
 
 use crate::arte::{Peso, DORSO};
-use crate::escena::{Escena, Orden, ALTO, ANCHO, RADIO};
+use crate::escena::{Escena, Orden};
+use crate::juego::Juego;
 use crate::pistas::Pista;
-use nucleo::solitario::{Jugada, Sitio};
+use nucleo::partida::{Jugada, Sitio};
 
 /// Cómo se pinta una pieza. Los números son los de `piezas.wgsl`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -145,9 +146,13 @@ impl Escena {
             |i: usize| self.arrastre.as_ref().is_some_and(|a| a.movido && a.cartas.iter().any(|c| c.indice() == i));
         let capa = |i: usize| {
             let f = &self.fichas[i];
-            (en_mano(i), f.vuela && f.espera <= 0.0, f.orden)
+            (
+                en_mano(i),
+                f.vuela && f.espera <= 0.0,
+                if f.espera > 0.0 || f.parada.is_some() { f.orden_antes } else { f.orden },
+            )
         };
-        let mut orden: Vec<usize> = (0..52).collect();
+        let mut orden: Vec<usize> = (0..self.fichas.len()).collect();
         orden.sort_by_key(|&i| capa(i));
         if let Some(t) = self.fiesta {
             let cerca = |i: usize| match self.planea(i, t) {
@@ -157,12 +162,12 @@ impl Escena {
             orden.sort_by(|&a, &b| cerca(a).total_cmp(&cerca(b)));
         }
         // De las que están quietas en el mismo punto solo se ve la de encima: pintar las demás sumaría sus sombras.
-        let mut tapados = Vec::with_capacity(52);
+        let mut tapados = Vec::with_capacity(orden.len());
         orden.reverse();
         orden.retain(|&i| {
             let f = &self.fichas[i];
             if let Some(t) = self.fiesta {
-                return self.planea(i, t) > 0.0 || i % 13 == 12 || self.planea(i + 1, t) > 0.0;
+                return self.planea(i, t) > 0.0 || f.encima.is_none_or(|i| self.planea(i, t) > 0.0);
             }
             let punto = (f.x.round() as i32, f.y.round() as i32);
             let quieta = (!f.vuela || f.espera > 0.0) && !en_mano(i);
@@ -179,7 +184,7 @@ impl Escena {
 
     fn huecos(&self, c: &mut Cuadro, opaca: f32) {
         let u = self.u;
-        let medio = (ANCHO * u / 2.0, ALTO * u / 2.0);
+        let medio = (self.m.ancho * u / 2.0, self.m.alto * u / 2.0);
         let pista = self.pista.as_ref().map(|p| p.jugada);
         let marcado = |sitio: Sitio| {
             let va = |j: Option<Jugada>| matches!(j, Some(Jugada::Mover { a, .. }) if a == sitio);
@@ -187,16 +192,16 @@ impl Escena {
         };
         let mut hueco = |(x, y): (f32, f32), realce: f32| {
             let centro = (x + medio.0, y + medio.1);
-            c.pieza(Pieza { clase: Clase::Hueco, centro, medio, radio: RADIO * u, realce, opaca, ..BASE });
+            c.pieza(Pieza { clase: Clase::Hueco, centro, medio, radio: self.m.radio * u, realce, opaca, ..BASE });
         };
         let mesa = self.partida.mesa();
-        if mesa.mazo.len() < 2 {
+        if mesa.mazo.len() < 2 && self.juego() == Juego::Solitario {
             hueco(self.sitio_mazo(0), f32::from(mesa.mazo.is_empty() && pista == Some(Jugada::Robar)));
         }
-        for i in 0..4 {
+        for i in 0..mesa.bases.len() {
             hueco(self.sitio_hueco(Sitio::Base(i)), marcado(Sitio::Base(i)));
         }
-        for i in (0..7).filter(|&i| mesa.columnas[i].vistas.is_empty()) {
+        for i in (0..mesa.columnas.len()).filter(|&i| mesa.columnas[i].vistas.is_empty()) {
             hueco(self.sitio_hueco(Sitio::Columna(i)), marcado(Sitio::Columna(i)));
         }
         if mesa.mazo.is_empty() && self.partida.vale(Jugada::Robar) {
@@ -211,7 +216,7 @@ impl Escena {
     fn carta(&self, c: &mut Cuadro, i: usize) {
         let f = &self.fichas[i];
         let u = self.u;
-        let medio = (self.ancho_carta() / 2.0, (ALTO * u).round() / 2.0);
+        let medio = (self.ancho_carta() / 2.0, (self.m.alto * u).round() / 2.0);
         let (mut x, mut y, mut giro, mut alza, mut escala) = (f.x, f.y, f.giro, f.alza, 1.0);
         if let Some(t) = self.fiesta.map(|t| self.planea(i, t)).filter(|t| *t > 0.0) {
             // La estela: la misma carta, un poco antes y más transparente.
@@ -223,8 +228,8 @@ impl Escena {
                         clase: Clase::Cara,
                         centro: (p.x + medio.0, p.y + medio.1),
                         medio: (medio.0 * p.escala, medio.1 * p.escala),
-                        dibujo: i,
-                        radio: RADIO * u * p.escala,
+                        dibujo: f.dibujo,
+                        radio: self.m.radio * u * p.escala,
                         giro: p.giro,
                         opaca: 0.42 - k as f32 * 0.060,
                         ..BASE
@@ -233,7 +238,7 @@ impl Escena {
             }
             let p = self.pose(i, t);
             (x, y, giro, alza, escala) = (p.x, p.y, p.giro, 0.6, p.escala);
-            let m = 2.0 * ALTO * u;
+            let m = 2.0 * self.m.alto * u;
             if x < -m || y < -m || x > self.tam.0 + m || y > self.tam.1 + m {
                 return;
             }
@@ -280,8 +285,8 @@ impl Escena {
                 ..BASE
             });
         }
-        let dibujo = if clase == Clase::Cara { i } else { self.ajustes.mesa.dorso() };
-        let radio = RADIO * u * enorme;
+        let dibujo = if clase == Clase::Cara { f.dibujo } else { self.ajustes.mesa.dorso() };
+        let radio = self.m.radio * u * enorme;
         c.pieza(Pieza { clase, centro, medio: grande, dibujo, radio, giro, vuelta, realce: f.realce * 0.55, ..BASE });
     }
 
@@ -296,31 +301,44 @@ impl Escena {
         };
         let va = suave((t - 0.12) / 0.55);
         let opaca = suave(t / 0.12) * suave((1.0 - t) / 0.22) * 0.88;
-        let (cartas, desde, hasta, clase): (Vec<usize>, _, _, _) = match p.jugada {
+        let punto = |c: &nucleo::baraja::Carta| self.fichas[c.indice()].a;
+        // De cada una: el dibujo, de dónde sale y adónde va.
+        let (copias, clase): (Vec<_>, _) = match p.jugada {
             Jugada::Mover { de, a, cuantas } => {
                 let pila = self.pila(de);
-                let cartas: Vec<usize> = pila[pila.len() - cuantas..].iter().map(|c| c.indice()).collect();
-                (cartas, self.fichas[pila[pila.len() - cuantas].indice()].a, self.sitio_libre(a), Clase::Cara)
+                let (cogidas, fin) = (&pila[pila.len() - cuantas..], self.sitio_libre(a));
+                let baja = |k: usize| k as f32 * self.m.vista * u;
+                let copia = |(k, c): (usize, &nucleo::baraja::Carta)| {
+                    (
+                        self.fichas[c.indice()].dibujo,
+                        (punto(&cogidas[0]).0, punto(&cogidas[0]).1 + baja(k)),
+                        (fin.0, fin.1 + baja(k)),
+                    )
+                };
+                (cogidas.iter().enumerate().map(copia).collect(), Clase::Cara)
             }
-            Jugada::Robar => match self.partida.mesa().mazo.last() {
-                Some(_) => {
-                    let dorso = vec![self.ajustes.mesa.dorso()];
-                    (dorso, self.sitio_mazo(23), self.sitio_hueco(Sitio::Descarte), Clase::Dorso)
-                }
-                None => return,
-            },
+            Jugada::Robar => {
+                let mazo = &self.partida.mesa().mazo;
+                let Some(encima) = mazo.last().map(punto) else { return };
+                let adonde: Vec<_> = match self.juego() {
+                    Juego::Solitario => vec![self.sitio_hueco(Sitio::Descarte)],
+                    Juego::Spider => (0..self.m.columnas).map(|i| self.sitio_libre(Sitio::Columna(i))).collect(),
+                };
+                (adonde.into_iter().map(|a| (self.ajustes.mesa.dorso(), encima, a)).collect(), Clase::Dorso)
+            }
         };
-        let medio = (self.ancho_carta() / 2.0, (ALTO * u).round() / 2.0);
+        let medio = (self.ancho_carta() / 2.0, (self.m.alto * u).round() / 2.0);
         let sube = (va * (1.0 - va)) * 4.0;
-        for (k, dibujo) in cartas.into_iter().enumerate() {
+        for (dibujo, desde, hasta) in copias {
             let x = desde.0 + (hasta.0 - desde.0) * va;
-            let y = desde.1 + (hasta.1 - desde.1) * va - sube * 2.0 * u + k as f32 * 3.55 * u;
+            let y = desde.1 + (hasta.1 - desde.1) * va - sube * 2.0 * u;
             let centro = (x + medio.0, y + medio.1);
             let sombra = [0.0, 0.0, 0.0, 0.6];
             let radio = (1.2 + sube) * u;
             let baja = (centro.0, centro.1 + (0.5 + sube) * u);
             c.pieza(Pieza { clase: Clase::Sombra, centro: baja, medio, tinte: sombra, radio, opaca, ..BASE });
-            c.pieza(Pieza { clase, centro, medio, dibujo, radio: RADIO * u, opaca, realce: 0.30, ..BASE });
+            let radio = self.m.radio * u;
+            c.pieza(Pieza { clase, centro, medio, dibujo, radio, opaca, realce: 0.30, ..BASE });
         }
     }
 

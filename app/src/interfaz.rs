@@ -4,14 +4,17 @@
 use crate::ajustes::Interruptor as I;
 use crate::arte::{icono, Baraja, Mesa, Peso, MUESTRA};
 use crate::cuadro::{Caja, Clase, Cosa, Cuadro, Pieza, Texto, Zona, BASE};
-use crate::escena::{Escena, Orden, Visto};
+use crate::escena::{Escena, Orden};
+use crate::juego::{Juego, MODOS};
 use crate::marcas::{self, Marca};
 use crate::marco::{Boton, Zonas};
 use crate::{NOMBRE, VERSION};
-use nucleo::solitario::Puntos;
+use nucleo::partida::{Puntos, Reglas};
+use nucleo::salida::Salida;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Panel {
+    Juegos,
     Aspecto,
     Marcas,
     Dias,
@@ -315,6 +318,8 @@ impl Escena {
         let interruptor = |texto, tecla, i| con_marca(texto, tecla, Orden::Interruptor(i), a.esta(i));
         match i {
             0 => vec![
+                linea("Cambiar de juego…", "J", Orden::Panel(Panel::Juegos)),
+                None,
                 linea("Nueva partida", "N", Orden::Nueva),
                 linea("Repetir esta partida", "R", Orden::Repetir),
                 linea("Partida del día", "D", Orden::Dia(marcas::hoy())),
@@ -327,22 +332,41 @@ impl Escena {
                 linea("Mis marcas…", "E", Orden::Panel(Panel::Marcas)),
                 linea("Salir", "", Orden::Salir),
             ],
-            1 => vec![
-                con_marca("Robar de una en una", "", Orden::Robar(1), a.robar == 1),
-                con_marca("Robar de tres en tres", "", Orden::Robar(3), a.robar == 3),
-                None,
-                con_marca("Puntuación normal", "", Orden::Puntos(Puntos::Normal), a.puntos == Puntos::Normal),
-                con_marca("Puntuación de Las Vegas", "", Orden::Puntos(Puntos::Vegas), a.puntos == Puntos::Vegas),
-                con_marca("Sin puntos", "", Orden::Puntos(Puntos::Ninguno), a.puntos == Puntos::Ninguno),
-                None,
-                interruptor("Un clic lleva la carta a su sitio", "", I::Clic),
-                interruptor("Subir solas las que ya no hacen falta", "", I::Subir),
-                interruptor("Autocompletar sin preguntar", "", I::Acabar),
-                interruptor("Un destello si me quedo parado", "", I::Guinos),
-                interruptor("Sonido", "S", I::Sonido),
-                None,
-                linea("Pantalla completa", "F11", Orden::Pantalla),
-            ]
+            1 => {
+                let subir = interruptor("Subir solas las que ya no hacen falta", "", I::Subir);
+                let puntos = |texto, p| con_marca(texto, "", Orden::Puntos(p), a.puntos == p);
+                let palos = |texto, n| con_marca(texto, "", Orden::Palos(n), a.palos == n);
+                let (propias, subir) = match self.juego() {
+                    Juego::Solitario => (
+                        vec![
+                            con_marca("Robar de una en una", "", Orden::Robar(1), a.robar == 1),
+                            con_marca("Robar de tres en tres", "", Orden::Robar(3), a.robar == 3),
+                            None,
+                            puntos("Puntuación normal", Puntos::Normal),
+                            puntos("Puntuación de Las Vegas", Puntos::Vegas),
+                            puntos("Sin puntos", Puntos::Ninguno),
+                        ],
+                        Some(subir),
+                    ),
+                    Juego::Spider => (
+                        vec![
+                            palos("Un palo: fácil", 1),
+                            palos("Dos palos: intermedio", 2),
+                            palos("Cuatro palos: difícil", 4),
+                        ],
+                        None,
+                    ),
+                };
+                let comunes = [
+                    interruptor("Autocompletar sin preguntar", "", I::Acabar),
+                    interruptor("Un destello si me quedo parado", "", I::Guinos),
+                    interruptor("Sonido", "S", I::Sonido),
+                    None,
+                    linea("Pantalla completa", "F11", Orden::Pantalla),
+                ];
+                let clic = interruptor("Un clic lleva la carta a su sitio", "", I::Clic);
+                propias.into_iter().chain([None, clic]).chain(subir).chain(comunes).collect::<Vec<_>>()
+            }
             .into_iter()
             .chain(self.actualizable.then(|| {
                 let texto = if self.con_paquete { "Avisar de las versiones nuevas" } else { "Actualizarse sola" };
@@ -405,7 +429,10 @@ impl Escena {
 
     /// Lo que pasa al elegir una línea de un menú: las que son de encender y apagar lo dejan abierto.
     fn elegir(&mut self, orden: Orden) {
-        if !matches!(orden, Orden::Interruptor(_) | Orden::Robar(_) | Orden::Puntos(_) | Orden::Panel(_)) {
+        if !matches!(
+            orden,
+            Orden::Interruptor(_) | Orden::Robar(_) | Orden::Puntos(_) | Orden::Palos(_) | Orden::Panel(_)
+        ) {
             self.cerrar();
         }
         self.orden(orden);
@@ -418,6 +445,16 @@ impl Escena {
             self.elegir(orden);
         } else {
             self.orden(orden);
+        }
+    }
+
+    /// «120 puntos», «−52 fichas» o nada, según las reglas.
+    fn puntos_escritos(&self) -> Option<String> {
+        let puntos = self.partida.puntos() as i64;
+        match self.partida.reglas {
+            Reglas::Solitario { puntos: Puntos::Ninguno, .. } => None,
+            Reglas::Solitario { puntos: Puntos::Vegas, .. } => Some(cuantas(puntos, "ficha", "fichas")),
+            _ => Some(cuantas(puntos, "punto", "puntos")),
         }
     }
 
@@ -453,11 +490,10 @@ impl Escena {
         };
         let cuerpo = self.cuerpo();
         let grande = cuerpo * 1.22;
-        let puntos = match self.partida.reglas.puntos {
-            Puntos::Normal => Some((cuantas(self.partida.puntos() as i64, "punto", "puntos"), "00.000 puntos")),
-            Puntos::Vegas => Some((cuantas(self.partida.puntos() as i64, "ficha", "fichas"), "−000 fichas")),
-            Puntos::Ninguno => None,
-        };
+        let puntos = self.puntos_escritos().map(|t| {
+            let molde = if t.contains("ficha") { "−000 fichas" } else { "00.000 puntos" };
+            (t, molde)
+        });
         let jugadas = (cuantas(self.partida.jugadas() as i64, "jugada", "jugadas"), "000 jugadas");
         let ancho = |t: &str, c: f32, p: Peso| self.letras.ancho(t, c, p);
         let separa = cuerpo * 1.15;
@@ -570,6 +606,11 @@ impl Pluma<'_> {
         );
         self.zona(Caja::new(0.0, 0.0, ancho, alto), if e.capa_abierta { Orden::Cerrar } else { Orden::Nada });
         if !e.semaforo {
+            // El icono también sirve para cambiar de juego.
+            let caja = Caja::new(5.0 * k, alto * 0.1, 32.0 * k, alto * 0.8);
+            if self.zona(caja, Orden::Panel(Panel::Juegos)) {
+                self.liso(caja, 6.0 * k, con(BLANCO, 0.10));
+            }
             self.programa((11.0 * k).round(), ((alto - 20.0 * k) / 2.0).round(), (20.0 * k).round());
         }
         let titulos = e.titulos();
@@ -615,11 +656,17 @@ impl Pluma<'_> {
             Some(dia) => format!("Partida del {}", marcas::dia_escrito(dia)),
             None => format!("Partida {}", miles(e.partida.numero as i64)),
         };
-        let (color, estado) = match e.camino.last() {
+        let nombre = match e.partida.reglas {
+            Reglas::Spider { palos: 1 } => nombre + ", un palo",
+            Reglas::Spider { palos: 2 } => nombre + ", dos palos",
+            Reglas::Spider { .. } => nombre + ", cuatro palos",
+            Reglas::Solitario { .. } => nombre,
+        };
+        let (color, estado) = match e.salida() {
             _ if e.partida.ganada() => (ORO, "Ganada"),
-            Some(Visto::Si) => ([0.36, 0.90, 0.56], "Se puede ganar"),
-            Some(Visto::No) => ([1.0, 0.36, 0.33], "Sin salida: deshaz"),
-            Some(Visto::Dudosa) => ([1.0, 0.76, 0.30], "No sé si se puede ganar"),
+            Some(Salida::Si(_)) => ([0.36, 0.90, 0.56], "Se puede ganar"),
+            Some(Salida::No) => ([1.0, 0.36, 0.33], "Sin salida: deshaz"),
+            Some(Salida::Dudosa) => ([1.0, 0.76, 0.30], "No sé si se puede ganar"),
             _ => ([0.72, 0.74, 0.76], "Mirando si se puede ganar"),
         };
         let (a, b) = (self.ancho(&nombre, cuerpo, Peso::Medio), self.ancho(estado, cuerpo, Peso::Medio));
@@ -762,11 +809,7 @@ impl Pluma<'_> {
                 }
             };
         con_letras(self, r.titulo, caja.y + 54.0 * k, 46.0 * k, Peso::Carta, MARFIL, 1.0, 1.1);
-        let puntos = match e.partida.reglas.puntos {
-            Puntos::Normal => format!("  ·  {}", cuantas(e.partida.puntos() as i64, "punto", "puntos")),
-            Puntos::Vegas => format!("  ·  {}", cuantas(e.partida.puntos() as i64, "ficha", "fichas")),
-            Puntos::Ninguno => String::new(),
-        };
+        let puntos = e.puntos_escritos().map_or(String::new(), |t| format!("  ·  {t}"));
         let jugadas = cuantas(e.partida.jugadas() as i64, "jugada", "jugadas");
         let resumen = format!("{}{puntos}  ·  {jugadas}", reloj(e.partida.segundos()));
         con_letras(self, &resumen, caja.y + 101.0 * k, 16.5 * k, Peso::Medio, MARFIL, 0.88, 1.5);
@@ -784,14 +827,16 @@ impl Pluma<'_> {
     fn panel(&mut self, panel: Panel) {
         let e = self.e;
         let (w, h, titulo) = match panel {
+            Panel::Juegos => (572.0, 322.0, "¿A qué jugamos?"),
             Panel::Aspecto => (644.0, 532.0, "Aspecto"),
-            Panel::Marcas => (600.0, 442.0, "Mis marcas"),
+            Panel::Marcas if e.juego() == Juego::Spider => (846.0, 442.0, "Mis marcas del Spider"),
+            Panel::Marcas => (600.0, 442.0, "Mis marcas del Solitario"),
             Panel::Dias => {
                 let (primero, cuantos) = e.mes.dias();
                 let filas = (marcas::columna(primero) + cuantos).div_ceil(7);
                 (430.0, 210.0 + 46.0 * filas as f32, "Partida del día")
             }
-            Panel::Ayuda => (680.0, 452.0, "Cómo se juega"),
+            Panel::Ayuda => (680.0, 474.0, "Cómo se juega"),
             Panel::Acerca => (420.0, 356.0, ""),
             Panel::Numero => (380.0, 218.0, "Elegir número"),
         };
@@ -809,12 +854,52 @@ impl Pluma<'_> {
         }
         self.icono(icono::CERRAR, x.centro(), 14.0 * k, con(MARFIL, 0.9));
         match panel {
+            Panel::Juegos => self.juegos(caja, k),
             Panel::Aspecto => self.aspecto(caja, k),
             Panel::Marcas => self.marcas(caja, k),
             Panel::Dias => self.dias(caja, k),
             Panel::Ayuda => self.ayuda(caja, k),
             Panel::Acerca => self.acerca_de(caja, k),
             Panel::Numero => self.elegir_numero(caja, k),
+        }
+    }
+
+    fn juegos(&mut self, caja: Caja, k: f32) {
+        let e = self.e;
+        let (ancho, alto) = (248.0 * k, 156.0 * k);
+        for (i, juego) in Juego::TODOS.into_iter().enumerate() {
+            let c = Caja::new(caja.x + 30.0 * k + i as f32 * (ancho + 16.0 * k), caja.y + 74.0 * k, ancho, alto);
+            let sobre = self.zona(Caja { h: alto + 74.0 * k, ..c }, Orden::Juego(juego));
+            let actual = e.juego() == juego;
+            if actual || sobre {
+                self.borde(c.crece(4.0 * k), 16.0 * k, 2.0 * k, con(ORO, if actual { 1.0 } else { 0.45 }));
+            }
+            self.pieza(c, Pieza { clase: Clase::Muestra, dibujo: e.ajustes.mesa as usize, radio: 12.0 * k, ..BASE });
+            // Un abanico: los cuatro ases o una escalera de picas.
+            let (cartas, queda): (&[usize], _) = match juego {
+                Juego::Solitario => (&[0, 13, 26, 39], "Siete columnas y cuatro bases"),
+                Juego::Spider => (&[12, 11, 10, 9, 8, 7], "Dos barajas y ocho escaleras"),
+            };
+            let (cw, ch) = (58.0 * k, 87.0 * k);
+            let abre = if sobre { 1.12 } else { 1.0 };
+            for (n, &dibujo) in cartas.iter().enumerate() {
+                let t = n as f32 / (cartas.len() - 1) as f32 * 2.0 - 1.0;
+                let giro = t * 0.42 * abre;
+                let (x, y) = (c.centro().0 + t * 58.0 * k * abre, c.y + 84.0 * k + t * t * 13.0 * k);
+                let carta = Caja::new(x - cw / 2.0, y - ch / 2.0, cw, ch);
+                let sombra = Pieza { clase: Clase::Sombra, radio: 6.0 * k, tinte: [0.0, 0.0, 0.0, 0.6], giro, ..BASE };
+                self.pieza(Caja { y: carta.y + 3.0 * k, ..carta }, sombra);
+                self.pieza(carta, Pieza { clase: Clase::Cara, dibujo, radio: 4.8 * k, giro, ..BASE });
+            }
+            let y = c.y + alto;
+            self.texto(juego.nombre(), c.x + 2.0 * k, y + 25.0 * k, 22.0 * k, Peso::Carta, con(MARFIL, 1.0));
+            let estado = match (actual, e.esperan.contains(&juego)) {
+                (true, _) => "Jugando",
+                (_, true) => "A medias",
+                _ => "",
+            };
+            self.a_la_derecha(estado, c.x + ancho - 2.0 * k, y + 25.0 * k, 13.0 * k, Peso::Fuerte, con(ORO, 1.0));
+            self.texto(queda, c.x + 2.0 * k, y + 51.0 * k, 13.5 * k, Peso::Medio, con(MARFIL, 0.72));
         }
     }
 
@@ -866,11 +951,13 @@ impl Pluma<'_> {
 
     fn marcas(&mut self, caja: Caja, k: f32) {
         let e = self.e;
-        let ancho = 262.0 * k;
-        for (i, (titulo, m)) in ["De una en una", "De tres en tres"].into_iter().zip(&e.marcas.de).enumerate() {
+        let modos = e.juego().modos();
+        let n = modos.len() as f32;
+        let ancho = (caja.w - 60.0 * k - 16.0 * k * (n - 1.0)) / n;
+        for (i, (modo, m)) in MODOS[modos.clone()].iter().zip(&e.marcas.de[modos]).enumerate() {
             let c = Caja::new(caja.x + 30.0 * k + i as f32 * (ancho + 16.0 * k), caja.y + 72.0 * k, ancho, 296.0 * k);
             self.liso(c, 14.0 * k, con(BLANCO, 0.06));
-            self.una_marca(c, k, titulo, m);
+            self.una_marca(c, k, modo.titulo, m);
         }
         let y = caja.y + caja.h - 60.0 * k;
         self.boton(
@@ -942,7 +1029,7 @@ impl Pluma<'_> {
             let centro = (x + (columna as f32 + 0.5) * paso_x, y + 68.0 * k + fila as f32 * paso_y);
             let r = 19.0 * k;
             let c = Caja::new(centro.0 - r, centro.1 - r, 2.0 * r, 2.0 * r);
-            let (ganado, futuro) = (e.marcas.dias.contains(&dia), dia > hoy);
+            let (ganado, futuro) = (e.marcas.dias[e.juego() as usize].contains(&dia), dia > hoy);
             ganados += u32::from(ganado);
             let sobre = !futuro && self.zona(c, Orden::Dia(dia));
             if ganado {
@@ -956,7 +1043,7 @@ impl Pluma<'_> {
             let color = if ganado { con(NOCHE, 1.0) } else { con(MARFIL, if futuro { 0.22 } else { 0.92 }) };
             self.al_centro(&(d + 1).to_string(), centro.0, centro.1, 14.0 * k, Peso::Fuerte, color);
         }
-        let seguidos = e.marcas.dias_seguidos(hoy) as i64;
+        let seguidos = e.marcas.dias_seguidos(e.juego(), hoy) as i64;
         let pie = match (ganados, seguidos) {
             (0, 0) => "Gana la de hoy y empieza una racha".to_owned(),
             (n, s) => format!(
@@ -971,24 +1058,37 @@ impl Pluma<'_> {
     fn ayuda(&mut self, caja: Caja, k: f32) {
         let x = caja.x + 30.0 * k;
         let mut y = caja.y + 86.0 * k;
-        for texto in [
-            "Sube las cuatro bases por palos, del as al rey.",
-            "En las columnas, cada carta va sobre una de un punto más y del otro color. Las escaleras se mueven enteras.",
-            "En una columna vacía solo entra un rey.",
-            "Si te atascas, pide una pista: te dice qué mover y por qué. El punto de arriba está verde mientras se pueda ganar.",
-            "Con todo a la vista, Autocompletar la termina. También puede acabarla el ordenador desde cualquier momento, pero entonces no cuenta.",
-        ] {
+        let spider = self.e.juego() == Juego::Spider;
+        let textos = if spider {
+            [
+                "Haz ocho escaleras del rey al as, cada una de un solo palo. Al completarlas se retiran solas.",
+                "Cada carta va sobre una de un punto más, sea del palo que sea. Pero solo se mueven juntas las que van seguidas y son del mismo palo.",
+                "En una columna vacía cabe cualquiera.",
+                "Cuando no veas nada más, pulsa el mazo: cae una carta en cada columna. No puede haber ninguna vacía.",
+                "Si te atascas, pide una pista: te dice qué mover y por qué. El punto de arriba está verde si sé cómo ganarla.",
+            ]
+        } else {
+            [
+                "Sube las cuatro bases por palos, del as al rey.",
+                "En las columnas, cada carta va sobre una de un punto más y del otro color. Las escaleras se mueven enteras.",
+                "En una columna vacía solo entra un rey.",
+                "Si te atascas, pide una pista: te dice qué mover y por qué. El punto de arriba está verde mientras se pueda ganar.",
+                "Con todo a la vista, Autocompletar la termina. También puede acabarla el ordenador desde cualquier momento, pero entonces no cuenta.",
+            ]
+        };
+        for texto in textos {
             y = self.parrafo(texto, x, y, 292.0 * k, 14.0 * k, con(MARFIL, 0.90)) + 12.0 * k;
         }
         let (izq, der) = (caja.x + 362.0 * k, caja.x + caja.w - 30.0 * k);
         let teclas = [
             ("Coger y soltar, o un clic", "Mover"),
-            ("Botón derecho", "Subir todo lo que pueda"),
-            ("Espacio", "Robar"),
+            if spider { ("Espacio", "Repartir") } else { ("Botón derecho", "Subir todo lo que pueda") },
+            if spider { ("Retroceso", "Deshacer") } else { ("Espacio", "Robar") },
             ("H", "Pista"),
             ("A", "Autocompletar"),
             (if MAC { "Cmd+Z" } else { "Ctrl+Z  ·  Ctrl+Y" }, if MAC { "Deshacer" } else { "Deshacer y rehacer" }),
             ("N  ·  R  ·  D", "Nueva, repetir, del día"),
+            ("J", "Cambiar de juego"),
             ("E", "Mis marcas"),
             ("M  ·  B  ·  S", "Mesa, baraja, sonido"),
             ("F10  ·  F11", "Menús, pantalla completa"),

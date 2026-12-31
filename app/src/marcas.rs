@@ -1,5 +1,6 @@
 //! Las marcas del jugador y los días en los que ha ganado la partida del día.
 
+use crate::juego::{Juego, MODOS};
 use crate::memoria::{claves, Carpeta};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -20,10 +21,10 @@ pub struct Marca {
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Marcas {
-    /// Robando de una en una y de tres en tres.
-    pub de: [Marca; 2],
-    /// Los días ganados, contados desde siempre (día juliano).
-    pub dias: BTreeSet<i32>,
+    /// Una por modo, en el orden de `MODOS`.
+    pub de: [Marca; MODOS.len()],
+    /// Los días ganados en cada juego, contados desde siempre (día juliano).
+    pub dias: [BTreeSet<i32>; Juego::TODOS.len()],
 }
 
 impl Marcas {
@@ -35,15 +36,15 @@ impl Marcas {
         carpeta.escribir(ARCHIVO, &self.escritas());
     }
 
-    pub fn pierde(&mut self, robar: u8) {
-        let m = &mut self.de[usize::from(robar == 3)];
+    pub fn pierde(&mut self, modo: usize) {
+        let m = &mut self.de[modo];
         m.jugadas += 1;
         m.racha = 0;
     }
 
     /// Apunta una victoria y devuelve lo que se ha mejorado. La primera no cuenta como mejora.
-    pub fn gana(&mut self, robar: u8, segundos: u32, puntos: Option<u32>, movimientos: u32) -> Vec<&'static str> {
-        let m = &mut self.de[usize::from(robar == 3)];
+    pub fn gana(&mut self, modo: usize, segundos: u32, puntos: Option<u32>, movimientos: u32) -> Vec<&'static str> {
+        let m = &mut self.de[modo];
         m.jugadas += 1;
         m.ganadas += 1;
         m.racha += 1;
@@ -65,25 +66,27 @@ impl Marcas {
     }
 
     /// Días seguidos ganados hasta hoy, o hasta ayer si el de hoy aún no se ha jugado.
-    pub fn dias_seguidos(&self, hoy: i32) -> usize {
-        let desde = if self.dias.contains(&hoy) { hoy } else { hoy - 1 };
-        (0..).take_while(|n| self.dias.contains(&(desde - n))).count()
+    pub fn dias_seguidos(&self, juego: Juego, hoy: i32) -> usize {
+        let dias = &self.dias[juego as usize];
+        let desde = if dias.contains(&hoy) { hoy } else { hoy - 1 };
+        (0..).take_while(|n| dias.contains(&(desde - n))).count()
     }
 
     fn entender(texto: &str) -> Self {
         let mut marcas = Marcas::default();
         for (clave, valor) in claves(texto) {
             let numeros = valor.split_whitespace().map(|n| n.parse::<u32>().ok());
-            match clave {
-                "robar 1" | "robar 3" => {
+            let juego = Juego::TODOS.into_iter().find(|j| j.clave_de_dias() == clave);
+            match (MODOS.iter().position(|m| m.clave == clave), juego) {
+                (Some(modo), _) => {
                     if let [Some(jugadas), Some(ganadas), Some(racha), Some(mejor_racha), tiempo, puntos, movimientos] =
                         numeros.collect::<Vec<_>>()[..]
                     {
                         let marca = Marca { jugadas, ganadas, racha, mejor_racha, tiempo, puntos, movimientos };
-                        marcas.de[usize::from(clave == "robar 3")] = marca;
+                        marcas.de[modo] = marca;
                     }
                 }
-                "días" => marcas.dias = numeros.flatten().map(|n| n as i32).collect(),
+                (_, Some(juego)) => marcas.dias[juego as usize] = numeros.flatten().map(|n| n as i32).collect(),
                 _ => {}
             }
         }
@@ -93,10 +96,11 @@ impl Marcas {
     fn escritas(&self) -> String {
         let quiza = |n: Option<u32>| n.map_or("-".to_owned(), |n| n.to_string());
         let mut texto = String::new();
-        for (m, robar) in self.de.iter().zip([1, 3]) {
+        for (m, modo) in self.de.iter().zip(&MODOS) {
             let _ = writeln!(
                 texto,
-                "robar {robar} = {} {} {} {} {} {} {}",
+                "{} = {} {} {} {} {} {} {}",
+                modo.clave,
                 m.jugadas,
                 m.ganadas,
                 m.racha,
@@ -106,8 +110,10 @@ impl Marcas {
                 quiza(m.movimientos)
             );
         }
-        let dias: Vec<String> = self.dias.iter().map(i32::to_string).collect();
-        let _ = writeln!(texto, "días = {}", dias.join(" "));
+        for (dias, juego) in self.dias.iter().zip(Juego::TODOS) {
+            let dias: Vec<String> = dias.iter().map(i32::to_string).collect();
+            let _ = writeln!(texto, "{} = {}", juego.clave_de_dias(), dias.join(" "));
+        }
         texto
     }
 }
@@ -192,25 +198,28 @@ mod pruebas {
     fn se_leen_las_marcas_guardadas() {
         let mut m = Marcas::default();
         assert_eq!(Marcas::entender(&m.escritas()), m);
-        assert!(m.gana(1, 200, Some(900), 120).is_empty(), "la primera no mejora nada");
-        assert_eq!(m.gana(1, 150, Some(800), 119), ["Tu mejor tiempo", "Tu partida más corta"]);
-        assert_eq!(m.gana(1, 900, Some(901), 500), ["Tu mayor puntuación"]);
-        m.pierde(1);
-        m.gana(3, 60, None, 90);
-        m.dias.extend([2_461_000, 2_461_001]);
+        assert!(m.gana(0, 200, Some(900), 120).is_empty(), "la primera no mejora nada");
+        assert_eq!(m.gana(0, 150, Some(800), 119), ["Tu mejor tiempo", "Tu partida más corta"]);
+        assert_eq!(m.gana(0, 900, Some(901), 500), ["Tu mayor puntuación"]);
+        m.pierde(0);
+        m.gana(1, 60, None, 90);
+        m.gana(4, 600, Some(1100), 190);
+        m.dias[0].extend([2_461_000, 2_461_001]);
+        m.dias[1].insert(2_461_002);
         assert_eq!((m.de[0].jugadas, m.de[0].ganadas, m.de[0].racha, m.de[0].mejor_racha), (4, 3, 0, 3));
         assert_eq!((m.de[0].tiempo, m.de[0].puntos, m.de[0].movimientos), (Some(150), Some(901), Some(119)));
         assert_eq!(Marcas::entender(&m.escritas()), m);
         assert_eq!(
             Marcas::entender("robar 1 = 3 a\nbasura\ndías = x 5"),
-            Marcas { dias: [5].into(), ..Marcas::default() }
+            Marcas { dias: [[5].into(), [].into()], ..Marcas::default() }
         );
     }
 
     #[test]
     fn los_dias_seguidos_aguantan_hasta_que_se_falla_uno() {
-        let m = Marcas { dias: [10, 12, 13, 14].into(), ..Marcas::default() };
-        assert_eq!([14, 15, 16, 12, 11].map(|hoy| m.dias_seguidos(hoy)), [3, 3, 0, 1, 1]);
+        let m = Marcas { dias: [[].into(), [10, 12, 13, 14].into()], ..Marcas::default() };
+        assert_eq!([14, 15, 16, 12, 11].map(|hoy| m.dias_seguidos(Juego::Spider, hoy)), [3, 3, 0, 1, 1]);
+        assert_eq!(m.dias_seguidos(Juego::Solitario, 14), 0);
     }
 
     #[test]

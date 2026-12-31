@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "nucleo"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "num-conv"
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "sobremesa"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "cpal",

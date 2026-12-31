@@ -1,10 +1,12 @@
 //! Fotos del juego sin abrir ninguna ventana: `cargo run --release --example captura -- carpeta`
 //! Con `pelicula` detrás de la carpeta, guarda cuadro a cuadro la animación del README.
+use nucleo::partida::{Jugada, Sitio};
 use nucleo::salida::con_salida;
 use sobremesa::ajustes::Ajustes;
 use sobremesa::arte::{Letras, Mesa};
 use sobremesa::escena::{Escena, Orden};
 use sobremesa::interfaz::Panel;
+use sobremesa::juego::Juego;
 use sobremesa::memoria::Carpeta;
 use sobremesa::pintor::{pedir_grafica, Pintor};
 use std::path::Path;
@@ -75,17 +77,25 @@ fn main() {
     let tam = if pelicula { (1180, 840) } else { (1770, 1260) };
     let mut foto = Foto { pintor: Pintor::new(device, queue, TextureFormat::Rgba8Unorm, letras.clone()), tam };
 
-    // La que se resuelve en menos jugadas, para que las fotos parezcan de una partida normal.
-    let semilla = (0..400).map(|s| con_salida(s, 1)).min_by_key(|(_, j)| j.len()).expect("hay muchas").0;
-    let nueva = |mesa| {
-        let mut ajustes = Ajustes::default();
+    // Las que se resuelven en menos jugadas, para que las fotos parezcan de una partida normal.
+    let corta = |ajustes: &Ajustes, cuantas: u64| {
+        let salidas = (0..cuantas).map(|s| con_salida(s, ajustes.reglas()));
+        salidas.min_by_key(|(_, j)| j.len()).expect("hay muchas")
+    };
+    let de_solitario = Ajustes::default();
+    let mut de_spider = Ajustes::default();
+    (de_spider.juego, de_spider.palos) = (Juego::Spider, 4);
+    let ((semilla, jugadas), (semilla_spider, jugadas_spider)) = (corta(&de_solitario, 400), corta(&de_spider, 24));
+    let mesa_de = |ajustes: &Ajustes, mesa, semilla| {
+        let mut ajustes = *ajustes;
         ajustes.mesa = mesa;
         let mut e = Escena::new(ajustes, letras.clone(), Carpeta::default(), semilla);
         e.ventana_propia = true;
         e.medir(tam.0 as f32, tam.1 as f32, tam.0 as f32 / ANCHO);
         e
     };
-    let (_, jugadas) = con_salida(semilla, 1);
+    let nueva = |mesa| mesa_de(&de_solitario, mesa, semilla);
+    let nueva_spider = |mesa| mesa_de(&de_spider, mesa, semilla_spider);
     let mitad = jugadas.len() * 11 / 20;
     let pasar = |e: &mut Escena, cuadros: usize| {
         (0..cuadros).for_each(|_| {
@@ -97,6 +107,19 @@ fn main() {
         jugadas[..mitad].iter().for_each(|&j| assert!(e.hacer(j)));
         (0..mitad).for_each(|_| e.partida.tic());
         pasar(&mut e, 200);
+        e
+    };
+    // Hasta que haya dos escaleras hechas.
+    let spider_a_medias = |mesa| {
+        let mut e = nueva_spider(mesa);
+        for &j in &jugadas_spider {
+            e.hacer(j);
+            (0..3).for_each(|_| e.partida.tic());
+            if e.partida.mesa().bases.iter().flatten().count() == 26 {
+                break;
+            }
+        }
+        pasar(&mut e, 300);
         e
     };
     if pelicula {
@@ -137,6 +160,85 @@ fn main() {
         return println!("{n} cuadros");
     }
     let mut hacer = |e: &Escena, nombre: &str| foto.hacer(e, &carpeta.join(format!("{nombre}.png")));
+
+    // El Spider.
+    for (mesa, nombre) in [(Mesa::Tapete, "spider"), (Mesa::Aurora, "spider-aurora")] {
+        hacer(&spider_a_medias(mesa), nombre);
+    }
+    let mut e = nueva_spider(Mesa::Tapete);
+    pasar(&mut e, 200);
+    hacer(&e, "spider-empieza");
+    e.entrada();
+    pasar(&mut e, 48);
+    hacer(&e, "spider-reparto");
+    let mut e = spider_a_medias(Mesa::Terciopelo);
+    e.orden(Orden::Pista);
+    pasar(&mut e, 42);
+    hacer(&e, "spider-pista");
+    for (orden, nombre) in [
+        (Orden::Panel(Panel::Juegos), "panel-juegos"),
+        (Orden::Menu(0), "spider-menu"),
+        (Orden::Menu(1), "spider-opciones"),
+        (Orden::Panel(Panel::Marcas), "spider-marcas"),
+        (Orden::Panel(Panel::Ayuda), "spider-ayuda"),
+    ] {
+        e.orden(orden);
+        pasar(&mut e, 20);
+        hacer(&e, nombre);
+    }
+    // Repartiendo, con la pista del reparto y con una escalera subiendo.
+    let (mut repartida, mut subida) = (false, false);
+    let mut e = nueva_spider(Mesa::Prisma);
+    for &j in &jugadas_spider {
+        pasar(&mut e, 40);
+        let antes = e.partida.mesa().bases.iter().flatten().count();
+        if j == Jugada::Robar && !repartida {
+            e.orden(Orden::Pista);
+            pasar(&mut e, 60);
+            hacer(&e, "spider-pista-reparto");
+            e.hacer(j);
+            pasar(&mut e, 14);
+            hacer(&e, "spider-repartiendo");
+            repartida = true;
+            continue;
+        }
+        e.hacer(j);
+        if e.partida.mesa().bases.iter().flatten().count() > antes && !subida {
+            pasar(&mut e, 12);
+            hacer(&e, "spider-escalera-1");
+            pasar(&mut e, 22);
+            hacer(&e, "spider-escalera-2");
+            subida = true;
+        }
+    }
+    // Una columna larguísima.
+    let mut facil = Ajustes::default();
+    (facil.juego, facil.palos) = (Juego::Spider, 1);
+    let mut e = mesa_de(&facil, Mesa::Marmol, 300);
+    for _ in 0..90 {
+        let (sitios, n) = (1..10, 1..=13);
+        let todas = sitios.flat_map(|de| n.clone().rev().map(move |cuantas| (Sitio::Columna(de), cuantas)));
+        let jugada = todas.map(|(de, cuantas)| Jugada::Mover { de, a: Sitio::Columna(0), cuantas });
+        match jugada.chain([Jugada::Robar]).find(|j| e.partida.vale(*j)) {
+            Some(j) => e.hacer(j),
+            None => break,
+        };
+    }
+    pasar(&mut e, 200);
+    hacer(&e, "spider-larga");
+    let mut e = nueva_spider(Mesa::Tapete);
+    jugadas_spider.iter().for_each(|&j| assert!(e.hacer(j)));
+    while !e.en_fiesta() {
+        e.avanza(1.0 / 60.0);
+    }
+    for (cual, cuadros) in [(0, 150), (0, 200), (1, 150)] {
+        e.elegir_fiesta(cual);
+        pasar(&mut e, cuadros);
+        hacer(&e, &format!("spider-final-{cual}-{cuadros}"));
+    }
+    if std::env::args().nth(2).as_deref() == Some("spider") {
+        return;
+    }
     for mesa in Mesa::TODAS {
         hacer(&a_medias(mesa), mesa.nombre());
     }
@@ -144,7 +246,7 @@ fn main() {
     // Menús, paneles y avisos.
     let mut e = a_medias(Mesa::Tapete);
     e.actualizable = true;
-    e.hay_nueva("0.4.0".into(), true);
+    e.hay_nueva("0.5.0".into(), true);
     pasar(&mut e, 30);
     hacer(&e, "version-nueva");
     e.semaforo = true;

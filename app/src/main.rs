@@ -6,6 +6,7 @@ use sobremesa::ajustes::{Ajustes, Interruptor};
 use sobremesa::arte::{icono_del_programa, Letras, Mesa};
 use sobremesa::escena::{Escena, Orden, Pedido};
 use sobremesa::interfaz::{Panel, Tecla};
+use sobremesa::juego::Juego;
 use sobremesa::marcas;
 use sobremesa::marco::Boton;
 #[cfg(windows)]
@@ -343,14 +344,15 @@ impl App {
             return;
         }
         let tanda = prueba.cuadros / TANDA;
-        let que = ["mesa", "menú", "panel"][tanda as usize - 1];
+        let que = ["mesa", "menú", "panel", "spider"][tanda as usize - 1];
         let ms = std::mem::take(&mut prueba.total).as_secs_f64() * 1000.0 / TANDA as f64;
         println!("{que}: {ms:.2} ms de media por cuadro");
         match tanda {
             1 => self.escena.orden(Orden::Menu(0)),
             2 => self.escena.orden(Orden::Panel(Panel::Aspecto)),
+            // Pasando de un juego a otro, con las dos barajas volando.
+            3 => self.escena.orden(Orden::Juego(Juego::Spider)),
             _ => {
-                self.escena.orden(Orden::Cerrar);
                 self.marco();
                 #[cfg(windows)]
                 if let Some((v, e)) = self.ventana.as_ref().and_then(|v| Some((v, v.enganche.as_ref()?))) {
@@ -449,6 +451,7 @@ impl App {
             ("e", _) | (_, Key::Named(NamedKey::F4)) => Orden::Panel(Panel::Marcas),
             ("h" | "p", _) => Orden::Pista,
             ("a", _) => Orden::Completar,
+            ("j", _) => Orden::Panel(Panel::Juegos),
             ("m", _) => Orden::Mesa(self.escena.ajustes.mesa.siguiente()),
             ("b", _) => Orden::Baraja(self.escena.ajustes.baraja.siguiente()),
             ("s", _) => Orden::Interruptor(Interruptor::Sonido),
@@ -759,7 +762,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut app = App::new(bucle.create_proxy(), comprobar, turno);
     if pide(ACTUALIZADA) {
-        app.escena.avisar(&format!("Actualizada: ya tienes la versión {VERSION}"));
+        app.escena.actualizada(VERSION);
     }
     bucle.run_app(&mut app)?;
     app.fallo.map_or(Ok(()), |error| Err(error.into()))

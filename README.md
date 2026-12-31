@@ -4,7 +4,7 @@
 
 # Sobremesa
 
-**El solitario de siempre, con cristal y luz.<br>Windows, macOS y Linux.**
+**El Solitario y el Spider de siempre, con cristal y luz.<br>Windows, macOS y Linux.**
 
 [Instalar](#instalar) &nbsp;·&nbsp; [Jugar](#jugar) &nbsp;·&nbsp; [Lo que conviene saber](#lo-que-conviene-saber) &nbsp;·&nbsp; [English](README.en.md)
 
@@ -14,22 +14,28 @@
 
 </div>
 
-El Klondike de toda la vida, el que venía con el ordenador, hecho otra vez desde cero: cartas que pesan, mesas que se iluminan y un
-final que da gusto ver. Sin anuncios, sin cuenta y sin prisa.
+Los dos juegos de cartas que venían con el ordenador, hechos otra vez desde cero: cartas que pesan, mesas que se iluminan y un final
+que da gusto ver. Sin anuncios, sin cuenta y sin prisa.
 
 ## Qué tiene
 
+- **Dos juegos en uno.** El Solitario (Klondike), robando de una en una o de tres en tres, y el Spider, con uno, dos o cuatro palos.
+  Cambia de uno a otro cuando quieras: la partida que dejas te espera donde estaba.
 - **Todas las partidas se pueden ganar.** Antes de repartir, el juego busca la forma de resolverla. Mientras juegas, un punto en la
-  barra te dice si la tuya todavía tiene salida.
+  barra te dice si la tuya todavía tiene salida. En el Spider de cuatro palos, que es el difícil, alguna vez no lo ve claro y te lo dice.
 - **Pistas que explican.** «Roba 3 veces: sale el 4 de diamantes y sube a su base.» La carta hace el camino para que lo veas, y puedes
   pedirle que la mueva ella. Si te has metido en un callejón, te dice cuántas jugadas hay que deshacer y te lleva hasta allí.
 - **Autocompletar.** Con todo a la vista, termina la partida sola. Y si te rindes antes, puede acabarla el ordenador para que veas
   cómo se hacía; esa no cuenta.
-- **Una partida nueva cada día**, la misma para todos, con su calendario y tu racha.
-- **Tus marcas:** partidas ganadas, rachas, mejor tiempo, más puntos y menos jugadas.
+- **Una partida nueva cada día** en cada juego, la misma para todos, con su calendario y tu racha.
+- **Tus marcas** de cada manera de jugar: partidas ganadas, rachas, mejor tiempo, más puntos y menos jugadas.
 - **Se guarda sola.** Cierra cuando quieras: al volver sigues donde estabas.
 - **Se actualiza sola.** Baja la versión nueva, comprueba que está bien y se cambia al cerrar. Se puede quitar.
 - **Tuya.** Sin cuenta y sin telemetría. Lo único que hace en internet es mirar en GitHub si hay una versión nueva.
+
+<div align="center">
+<img src="docs/img/spider.webp" width="900" alt="A la izquierda, una partida de Spider de cuatro palos con dos escaleras completas; a la derecha, el panel para elegir juego">
+</div>
 
 ### Seis mesas y tres barajas
 
@@ -62,22 +68,24 @@ A partir de ahí se actualiza sola. Con el `.deb` te avisa y eliges tú cuándo,
 
 ## Jugar
 
-Arrastra las cartas o pulsa una para que vaya a su mejor sitio. Con el botón derecho suben a las bases todas las que puedan.
+Arrastra las cartas o pulsa una para que vaya a su mejor sitio. En el Solitario, con el botón derecho suben a las bases todas las que
+puedan. Para cambiar de juego, pulsa el icono de arriba a la izquierda o la tecla `J`.
 
 | Tecla | | Tecla | |
 |---|---|---|---|
-| `Espacio` | robar | `N` | partida nueva |
+| `Espacio` | robar o repartir | `N` | partida nueva |
 | `H` | pista | `R` | repetir esta |
 | `A` | autocompletar | `D` | la partida del día |
 | `Ctrl` `Z` | deshacer | `E` | tus marcas |
 | `Ctrl` `Y` | rehacer | `M` · `B` | cambiar de mesa · de baraja |
 | `F1` | cómo se juega | `S` | sonido |
-| `F10` | menús con el teclado | `F11` | pantalla completa |
+| `J` | cambiar de juego | `F11` | pantalla completa |
+| `F10` | menús con el teclado | | |
 
 En el Mac, deshacer es `⌘` `Z` y rehacer, `⇧` `⌘` `Z`.
 
-En **Opciones** puedes robar de una en una o de tres en tres, elegir entre puntuación normal, de Las Vegas o ninguna, y decidir cuánto
-hace el juego por su cuenta.
+En **Opciones** puedes robar de una en una o de tres en tres y elegir entre puntuación normal, de Las Vegas o ninguna. En el Spider se
+eligen ahí los palos. Y en los dos, cuánto hace el juego por su cuenta.
 
 ## Lo que conviene saber
 
@@ -88,7 +96,7 @@ hace el juego por su cuenta.
 - **Tus marcas** están en `%APPDATA%\Sobremesa`, `~/Library/Application Support/Sobremesa` o `~/.config/sobremesa`. Son archivos de
   texto: cópialos y te las llevas a otro ordenador.
 
-> **Versión 0.3.** Se hace y se prueba en Windows 11 ARM64. En macOS y Linux pasa las pruebas automáticas, que la abren y la usan de
+> **Versión 0.4.** Se hace y se prueba en Windows 11 ARM64. En macOS y Linux pasa las pruebas automáticas, que la abren y la usan de
 > verdad, pero aún no la hemos jugado a diario. Si algo falla, [cuéntanoslo](../../issues).
 
 ## Cómo está hecha
@@ -98,8 +106,9 @@ propio, y los sonidos no son grabaciones: se fabrican al arrancar.
 
 | Carpeta | Qué hay |
 |---|---|
-| `nucleo` | las reglas y el buscador que resuelve las partidas, sin pantalla y sin depender de nada |
+| `nucleo` | las reglas de cada juego y los buscadores que resuelven las partidas, sin pantalla y sin depender de nada |
 | `app/src/escena.rs` | la partida en pantalla: adónde va cada carta y qué hace el ratón |
+| `app/src/juego.rs` | lo que cambia de un juego a otro: medidas, modos y dónde se guarda |
 | `app/src/interfaz.rs` | la barra, los menús y los paneles |
 | `app/src/pintor.rs` y los `.wgsl` | lo que se le manda a la tarjeta gráfica |
 | `app/src/nueva.rs` | las actualizaciones |
