@@ -1,0 +1,144 @@
+# Pasa las pruebas en los tres sistemas, abre el juego de verdad y ensaya una actualización. No publica nada.
+name: Pruebas
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['*.md', 'docs/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  PARA_LINUX: libasound2-dev pkg-config mesa-vulkan-drivers libxkbcommon-x11-0 xvfb openbox xdotool imagemagick dbus-x11
+
+jobs:
+  pruebas:
+    name: ${{ matrix.nombre }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: windows-x64, runner: windows-2025 }
+          - { nombre: windows-arm64, runner: windows-11-arm }
+          - { nombre: macos-arm64, runner: macos-15 }
+          - { nombre: linux-x64, runner: ubuntu-24.04 }
+          - { nombre: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq $PARA_LINUX
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked
+
+      - name: Abrir el juego en Windows
+        if: runner.os == 'Windows'
+        run: |
+          target/release/sobremesa.exe --comprobar | cat
+          test "${PIPESTATUS[0]}" -eq 0
+          target/release/sobremesa.exe &
+          sleep 8
+          powershell -NoProfile -File herramientas/foto.ps1 "$(cygpath -w "$PWD/pantalla.png")"
+          powershell -NoProfile -File herramientas/teclas.ps1 '{F10}' '{RIGHT}'
+          powershell -NoProfile -File herramientas/foto.ps1 "$(cygpath -w "$PWD/menu.png")"
+          taskkill //IM sobremesa.exe
+          wait
+      - name: Abrir el juego en macOS
+        if: runner.os == 'macOS'
+        run: |
+          target/release/sobremesa --comprobar
+          sh herramientas/empaquetar-mac.sh
+          open target/Sobremesa.app
+          sleep 8
+          screencapture -x pantalla.png
+          swift herramientas/pulsar.swift 210 20
+          sleep 1
+          screencapture -x menu.png
+          osascript -e 'tell application id "net.sifg.sobremesa" to quit'
+          sleep 2
+          ! pgrep -x sobremesa
+      - name: Abrir el juego en Linux
+        if: runner.os == 'Linux'
+        run: |
+          cat > abrir.sh <<'FIN'
+          set -e
+          openbox & sleep 1
+          target/release/sobremesa --comprobar
+          target/release/sobremesa & juego=$!
+          sleep 8; kill -0 $juego
+          import -window root pantalla.png
+          donde() { eval "$(xdotool search --onlyvisible --class sobremesa getwindowgeometry --shell)"; }
+          donde; antes=$X,$Y
+          # La barra la pinta el juego: tiene que mover la ventana, abrir los menús y cerrar.
+          xdotool mousemove $((X + 330)) $((Y + 20)) mousedown 1; sleep 0.3
+          xdotool mousemove_relative 40 30; sleep 0.3; xdotool mousemove_relative 20 10; sleep 0.3; xdotool mouseup 1; sleep 0.5
+          donde; echo "de $antes a $X,$Y"; test "$antes" != "$X,$Y"
+          xdotool mousemove $((X + 130)) $((Y + 20)); sleep 0.3; xdotool click 1; sleep 1
+          import -window root menu.png
+          # La segunda avisa a la primera y se va.
+          target/release/sobremesa
+          kill -0 $juego
+          xdotool key Escape; sleep 0.3
+          xdotool mousemove $((X + WIDTH - 23)) $((Y + 20)); sleep 0.3; xdotool click 1
+          wait $juego
+          FIN
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1400x1000x24' bash abrir.sh
+          sh herramientas/instalar-linux.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pantalla-${{ matrix.nombre }}
+          path: |
+            pantalla.png
+            menu.png
+          if-no-files-found: warn
+
+  actualizar:
+    name: actualizar-${{ matrix.nombre }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: windows, runner: windows-2025 }
+          - { nombre: macos, runner: macos-15 }
+          - { nombre: linux, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      FOTO: ${{ github.workspace }}/actualizar.png
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq $PARA_LINUX
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - if: runner.os != 'Linux'
+        run: bash herramientas/ensayar-actualizacion.sh
+      - if: runner.os == 'Linux'
+        run: |
+          printf 'openbox & sleep 1\nbash herramientas/ensayar-actualizacion.sh\n' > ensayo.sh
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1400x1000x24' bash ensayo.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: actualizar-${{ matrix.nombre }}
+          path: actualizar.png
+          if-no-files-found: warn

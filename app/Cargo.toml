@@ -1,0 +1,44 @@
+[package]
+name = "sobremesa"
+description = "El solitario de siempre, con cristal y luz, para Windows, macOS y Linux."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sobremesa"
+path = "src/main.rs"
+
+[dependencies]
+nucleo = { path = "../nucleo" }
+bytemuck = { version = "1", features = ["derive"] }
+cpal = "0.18"
+pollster = "1"
+resvg = { version = "0.49", default-features = false }
+time = { version = "0.3", features = ["local-offset"] }
+sha2 = "0.11"
+ttf-parser = "0.25"
+wgpu = { version = "31", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl"] }
+# Sin la barra que winit pinta en Wayland: el juego trae la suya.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+
+[dev-dependencies]
+png = "0.18"
+
+[build-dependencies]
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

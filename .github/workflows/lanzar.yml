@@ -1,0 +1,179 @@
+# Prepara una versión: crea los programas y, si se ha subido una etiqueta «v…», los deja en un lanzamiento
+# EN BORRADOR. Publicarlo lo decide una persona; al hacerlo, las que ya hay instaladas se actualizan solas.
+name: Preparar lanzamiento
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lanzar-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: '1.99.1'
+
+jobs:
+  crear:
+    name: ${{ matrix.nombre }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nombre: windows-x64, runner: windows-2025, ext: .exe }
+          - { nombre: windows-arm64, runner: windows-11-arm, ext: .exe }
+          - { nombre: macos, runner: macos-15 }
+          # El Linux más antiguo que hay aquí: lo que se compila en él vale para los más nuevos.
+          - { nombre: linux-x64, runner: ubuntu-22.04 }
+          - { nombre: linux-arm64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev pkg-config
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: cargo test --locked --workspace
+      - run: mkdir listo
+
+      - name: Compilar
+        if: runner.os != 'macOS'
+        run: |
+          cargo build --profile final --locked
+          cp target/final/sobremesa${{ matrix.ext }} listo/sobremesa-${{ matrix.nombre }}${{ matrix.ext }}
+      - name: Paquete para Debian y Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sh herramientas/empaquetar-deb.sh target/final/sobremesa listo/sobremesa-${{ matrix.nombre }}.deb
+          sudo apt-get install -yq ./listo/sobremesa-${{ matrix.nombre }}.deb
+          test "$(/usr/bin/sobremesa --version)" = "$(target/final/sobremesa --version)"
+          desktop-file-validate /usr/share/applications/sobremesa.desktop || test $? -eq 127
+          sudo apt-get remove -yq sifg-sobremesa
+          test ! -e /usr/bin/sobremesa
+      - name: Compilar para los dos tipos de Mac
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --profile final --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir -p target/final
+          lipo -create -output target/final/sobremesa target/{aarch64,x86_64}-apple-darwin/final/sobremesa
+          sh herramientas/empaquetar-mac.sh target/final/sobremesa
+          # El zip es para las actualizaciones. El disco, para instalarla: se arrastra a Aplicaciones.
+          ditto -ck --keepParent target/Sobremesa.app listo/sobremesa-macos.zip
+          mkdir disco
+          ditto target/Sobremesa.app disco/Sobremesa.app
+          ln -s /Applications disco/Applications
+          for intento in 1 2 3; do
+            hdiutil create -volname Sobremesa -srcfolder disco -fs HFS+ -format UDZO -ov listo/Sobremesa.dmg && break
+            sleep 5
+          done
+          hdiutil attach listo/Sobremesa.dmg -nobrowse -mountpoint montado
+          ditto montado/Sobremesa.app instalada/Sobremesa.app
+          hdiutil detach montado
+          codesign --verify --deep instalada/Sobremesa.app
+          test "$(instalada/Sobremesa.app/Contents/MacOS/sobremesa --version)" = "$(target/final/sobremesa --version)"
+
+      # La que se va a publicar arranca y es la versión que toca.
+      - name: Comprobar la versión
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$(target/final/sobremesa${{ matrix.ext }} --version | tr -d '\r')" = "Sobremesa $version"
+          case "$GITHUB_REF" in refs/tags/*) test "$GITHUB_REF_NAME" = "v$version" ;; esac
+          ls -la listo
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sobremesa-${{ matrix.nombre }}
+          path: listo/*
+          if-no-files-found: error
+
+  instalador:
+    needs: crear
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: listo
+          pattern: sobremesa-windows-*
+          merge-multiple: true
+      - name: Crear el instalador
+        env:
+          MSYS_NO_PATHCONV: '1'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          '/c/Program Files (x86)/Inno Setup 6/ISCC.exe' /Q "/DVersion=$version" "/DListo=$(cygpath -w "$PWD/listo")" 'herramientas\instalador.iss'
+      - name: Instalar, abrir y desinstalar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $silencio = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          $carpeta = "$env:LOCALAPPDATA\Programs\Sobremesa"
+          Start-Process listo\Sobremesa-Setup.exe -ArgumentList $silencio -Wait
+          if ((Get-FileHash "$carpeta\Sobremesa.exe").Hash -ne (Get-FileHash listo\sobremesa-windows-x64.exe).Hash) { throw 'no es la de este ordenador' }
+          $juego = Start-Process "$carpeta\Sobremesa.exe" -PassThru
+          Start-Sleep 8
+          if ($juego.HasExited) { throw 'no se queda abierto' }
+          & herramientas\foto.ps1 "$PWD\juego.png"
+          Start-Process "$carpeta\unins000.exe" -ArgumentList $silencio -Wait
+          Start-Sleep 3
+          if (!$juego.HasExited -or (Test-Path $carpeta)) { throw 'no se ha ido del todo' }
+          if (!(Test-Path "$env:APPDATA\Sobremesa\ajustes.txt")) { throw 'ha borrado las marcas sin preguntar' }
+      - name: Foto del instalador
+        shell: pwsh
+        run: |
+          $setup = Start-Process listo\Sobremesa-Setup.exe -ArgumentList '/LANG=es' -PassThru
+          Start-Sleep 5
+          & herramientas\foto.ps1 "$PWD\instalador.png"
+          Stop-Process -Id $setup.Id -Force
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pantalla-instalador
+          path: |
+            instalador.png
+            juego.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sobremesa-instalador
+          path: listo/Sobremesa-Setup.exe
+          if-no-files-found: error
+
+  borrador:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [crear, instalador]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: listo
+          pattern: sobremesa-*
+          merge-multiple: true
+      - name: Crear el borrador
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Lo que leen las que ya están instaladas para saber si hay otra.
+          (cd listo; echo "version = ${TAG#v}"; sha256sum * | sed 's/^\([0-9a-f]*\)  \(.*\)$/\2 = \1/') > version.txt
+          mv version.txt listo/
+          cat listo/version.txt
+          awk -v v="## ${TAG#v}" '$0==v{si=1;next} /^## /{si=0} si' CAMBIOS.md > notas.md
+          test -s notas.md
+          gh release create "$TAG" --draft --verify-tag --title "Sobremesa ${TAG#v}" --notes-file notas.md listo/*
