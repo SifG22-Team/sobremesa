@@ -7,9 +7,11 @@ use sobremesa::arte::{icono_del_programa, Letras, Mesa};
 use sobremesa::escena::{Escena, Orden, Pedido};
 use sobremesa::interfaz::{Panel, Tecla};
 use sobremesa::marcas;
+use sobremesa::marco::Boton;
+#[cfg(windows)]
+use sobremesa::marco::Gesto;
 #[cfg(not(windows))]
 use sobremesa::marco::Toca;
-use sobremesa::marco::{Boton, Gesto};
 use sobremesa::memoria::Carpeta;
 use sobremesa::nueva::{self, Buscadora, Lista};
 use sobremesa::pintor::{pedir_grafica, Pintor};
@@ -41,6 +43,8 @@ enum Aviso {
     Buscado(bool, Result<Option<Lista>, String>),
     /// El sistema ya ha puesto el paquete nuevo o, si no ha podido, se devuelve para otra vez.
     Puesta(Result<(), Lista>),
+    /// Lo que cuenta Windows de los botones de la barra.
+    #[cfg(windows)]
     Gesto(Gesto),
 }
 
@@ -576,7 +580,9 @@ impl ApplicationHandler<Aviso> for App {
     fn user_event(&mut self, bucle: &ActiveEventLoop, aviso: Aviso) {
         match aviso {
             Aviso::Respuesta(turno, hondo, salida) => self.escena.respuesta(turno, hondo, salida),
+            #[cfg(windows)]
             Aviso::Gesto(Gesto::Sobre(boton)) => self.escena.sobre_boton = boton,
+            #[cfg(windows)]
             Aviso::Gesto(Gesto::Pulsa(boton)) => self.gesto(bucle, boton),
             Aviso::Delante => {
                 if let Some(v) = &self.ventana {

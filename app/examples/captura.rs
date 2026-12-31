@@ -150,7 +150,7 @@ fn main() {
     e.semaforo = true;
     e.ventana_propia = false;
     hacer(&e, "version-nueva-mac");
-    (e.semaforo, e.ventana_propia) = (false, true);
+    (e.semaforo, e.ventana_propia, e.nueva) = (false, true, None);
     pasar(&mut e, 700);
     for (i, nombre) in ["menu-juego", "menu-opciones", "menu-ayuda"].into_iter().enumerate() {
         e.orden(Orden::Menu(i));
