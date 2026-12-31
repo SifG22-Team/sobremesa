@@ -229,6 +229,7 @@ impl App {
         config.desired_maximum_frame_latency = 1;
         superficie.configure(&device, &config);
         let pintor = Pintor::new(device, queue, config.format, self.letras.clone());
+        self.escena.semaforo = cfg!(target_os = "macos");
         self.escena.medir(tam.width as f32, tam.height as f32, escala as f32);
         self.escena.entrada();
         Ok(Ventana {
@@ -272,7 +273,12 @@ impl App {
         #[cfg(not(windows))]
         {
             let mac = cfg!(target_os = "macos");
-            (self.escena.ventana_propia, self.escena.semaforo) = (!mac && !entera, mac && !entera);
+            self.escena.ventana_propia = !mac && !entera;
+            if std::mem::replace(&mut self.escena.semaforo, mac && !entera) != self.escena.semaforo {
+                // Sin los botones del Mac, la barra cambia de alto.
+                let k = v.ventana.scale_factor() as f32;
+                self.escena.medir(v.config.width as f32, v.config.height as f32, k);
+            }
         }
         let mesa = self.escena.ajustes.mesa;
         if v.orla.replace(mesa) != Some(mesa) {
@@ -363,6 +369,7 @@ impl App {
                         (w - 2, h - 2, 17),
                     ];
                     let mal: Vec<_> = puntos.into_iter().filter(|p| e.contesta(p.0, p.1) != p.2).collect();
+                    println!("icono en la barra de tareas: {}", if e.con_icono() { "bien" } else { "falta" });
                     if mal.is_empty() {
                         println!("barra propia: bien");
                     } else {
@@ -375,7 +382,8 @@ impl App {
                 {
                     let v = self.ventana.as_ref().expect("se está pintando en ella");
                     let (k, w) = (v.ventana.scale_factor() as f32, v.config.width as f32);
-                    self.asa.raton = (330.0 * k, 20.0 * k);
+                    // Nada más acabar los menús, que en el Mac empiezan más a la derecha.
+                    self.asa.raton = (self.escena.zonas_de_ventana().desde + 10.0 * k, 20.0 * k);
                     let barra = self.toca();
                     self.asa.raton = (w - 23.0 * k, 20.0 * k);
                     let esquina = self.toca();

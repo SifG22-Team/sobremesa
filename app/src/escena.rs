@@ -28,8 +28,9 @@ const ESCALON_TAPADA: f32 = 1.35;
 const PIE: f32 = 7.0;
 const ALTO_MESA: f32 = 68.0;
 pub(crate) const RADIO: f32 = 0.95;
-/// La barra de arriba, en puntos sin escalar.
+/// La barra de arriba, en puntos sin escalar. En el Mac es más baja, para que sus tres botones queden a media altura.
 pub(crate) const CIMA: f32 = 40.0;
+const CIMA_DE_MAC: f32 = 30.0;
 
 const PARTIDA: &str = "partida.txt";
 
@@ -452,7 +453,7 @@ impl Escena {
 
     pub fn medir(&mut self, w: f32, h: f32, escala: f32) {
         (self.tam, self.escala) = ((w, h), escala);
-        self.cima = (CIMA * escala).round();
+        self.cima = (if self.semaforo { CIMA_DE_MAC } else { CIMA } * escala).round();
         self.u = (w / 100.0).min((h - self.cima) / ALTO_MESA);
         self.origen = (w - 100.0 * self.u) / 2.0;
         self.recolocar();

@@ -293,7 +293,7 @@ impl Escena {
         self.nueva.as_ref()?;
         let e = self.escala;
         let fin = self.tam.0 - if self.ventana_propia { 46.0 * 3.0 * e } else { 0.0 } - 10.0 * e;
-        let (w, h) = (self.letras.ancho("Actualizar", 12.5 * e, Peso::Fuerte) + 22.0 * e, 25.0 * e);
+        let (w, h) = (self.letras.ancho("Actualizar", 12.5 * e, Peso::Fuerte) + 22.0 * e, self.cima * 0.62);
         let menus = self.titulos().last().map_or(0.0, |t| t.1.x + t.1.w);
         (fin - w > menus + 8.0 * e).then(|| Caja::new(fin - w, (self.cima - h) / 2.0, w, h))
     }
@@ -304,7 +304,7 @@ impl Escena {
         let mut cajas = Vec::new();
         for (i, (texto, _)) in TITULOS.iter().enumerate() {
             let w = self.letras.ancho(texto, 13.5 * e, Peso::Medio) + 20.0 * e;
-            cajas.push((i, Caja::new(x, 6.0 * e, w, self.cima - 12.0 * e)));
+            cajas.push((i, Caja::new(x, self.cima * 0.15, w, self.cima * 0.7)));
             x += w;
         }
         cajas

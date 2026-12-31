@@ -49,8 +49,9 @@ jobs:
       - name: Abrir el juego en Windows
         if: runner.os == 'Windows'
         run: |
-          target/release/sobremesa.exe --comprobar | cat
+          target/release/sobremesa.exe --comprobar | tee comprobado.txt
           test "${PIPESTATUS[0]}" -eq 0
+          grep -q "icono en la barra de tareas: bien" comprobado.txt
           target/release/sobremesa.exe &
           sleep 8
           powershell -NoProfile -File herramientas/foto.ps1 "$(cygpath -w "$PWD/pantalla.png")"

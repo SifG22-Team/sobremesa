@@ -87,6 +87,7 @@ mod de_windows {
     use std::rc::Rc;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -100,6 +101,20 @@ mod de_windows {
         sobre: Cell<Option<Boton>>,
         pulsado: Cell<Option<Boton>>,
         avisar: Box<dyn Fn(Gesto)>,
+    }
+
+    /// Pone el icono del archivo en la clase de la ventana. Al de la propia ventana se llega preguntándole, y si el
+    /// juego está ocupado pintando, la barra de tareas se cansa de esperar y enseña uno cualquiera.
+    unsafe fn icono_de_la_clase(hwnd: HWND) {
+        let medidas = [(GCLP_HICON, SM_CXICON, SM_CYICON), (GCLP_HICONSM, SM_CXSMICON, SM_CYSMICON)];
+        for (cual, ancho, alto) in medidas {
+            let (ancho, alto) = (GetSystemMetrics(ancho), GetSystemMetrics(alto));
+            // El 1 es el número que le da `build.rs`.
+            let icono = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, ancho, alto, LR_SHARED);
+            if !icono.is_null() {
+                SetClassLongPtrW(hwnd, cual, icono as _);
+            }
+        }
     }
 
     /// Escucha a la ventana antes que nadie para contestar a lo de la barra.
@@ -127,7 +142,15 @@ mod de_windows {
                 drop(unsafe { Rc::from_raw(suyo) });
                 return None;
             }
+            // SAFETY: la ventana es nuestra y los iconos compartidos los guarda Windows.
+            unsafe { icono_de_la_clase(hwnd) };
             Some(Enganche { hwnd, marco })
+        }
+
+        /// Si la barra de tareas puede leer el icono sin preguntarle al juego.
+        pub fn con_icono(&self) -> bool {
+            // SAFETY: la ventana sigue viva.
+            unsafe { GetClassLongPtrW(self.hwnd, GCLP_HICON) != 0 && GetClassLongPtrW(self.hwnd, GCLP_HICONSM) != 0 }
         }
 
         pub fn actualizar(&self, zonas: Zonas, entera: bool) {
