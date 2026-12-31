@@ -1,5 +1,5 @@
 //! Fotos del juego sin abrir ninguna ventana: `cargo run --release --example captura -- carpeta`
-//! Con `pelicula` detrás de la carpeta, guarda cuadro a cuadro la animación del README.
+//! Con `pelicula` o `pelicula-spider` detrás de la carpeta, guarda cuadro a cuadro las animaciones del README.
 use nucleo::partida::{Jugada, Sitio};
 use nucleo::salida::con_salida;
 use sobremesa::ajustes::Ajustes;
@@ -73,7 +73,8 @@ fn main() {
     let (adaptador, device, queue) = pedir_grafica(&instancia, None).expect("hay tarjeta gráfica");
     println!("{:?}", adaptador.get_info());
     let letras = Rc::new(Letras::default());
-    let pelicula = std::env::args().nth(2).as_deref() == Some("pelicula");
+    let modo = std::env::args().nth(2).unwrap_or_default();
+    let pelicula = modo.starts_with("pelicula");
     let tam = if pelicula { (1180, 840) } else { (1770, 1260) };
     let mut foto = Foto { pintor: Pintor::new(device, queue, TextureFormat::Rgba8Unorm, letras.clone()), tam };
 
@@ -132,8 +133,52 @@ fn main() {
                 n += 1;
             }
         };
+        if modo == "pelicula-spider" {
+            let puestas = |e: &Escena| e.partida.mesa().bases.iter().flatten().count();
+            let mut e = nueva_spider(Mesa::Aurora);
+            e.entrada();
+            rodar(&mut e, 66);
+            // Dónde se completa cada escalera, y la que llega antes después de un reparto.
+            let (mut repartida, mut mejor) = (0, (usize::MAX, 0, 0));
+            for (i, &j) in jugadas_spider.iter().enumerate() {
+                let antes = puestas(&e);
+                e.hacer(j);
+                if j == Jugada::Robar {
+                    repartida = i;
+                } else if puestas(&e) > antes && repartida > 0 {
+                    mejor = mejor.min((i - repartida, repartida, i));
+                }
+            }
+            println!("del reparto a la escalera: {mejor:?}");
+            let hasta = |n: usize| {
+                let mut e = nueva_spider(Mesa::Aurora);
+                jugadas_spider[..n].iter().for_each(|&j| assert!(e.hacer(j)));
+                (0..n * 3).for_each(|_| e.partida.tic());
+                pasar(&mut e, 300);
+                e
+            };
+            let mut e = hasta(mejor.1);
+            rodar(&mut e, 8);
+            for &j in &jugadas_spider[mejor.1..=mejor.2] {
+                e.hacer(j);
+                rodar(&mut e, if j == Jugada::Robar { 26 } else { 9 });
+            }
+            rodar(&mut e, 34);
+            e.orden(Orden::Pista);
+            rodar(&mut e, 34);
+            let mut e = hasta(jugadas_spider.len() - 1);
+            rodar(&mut e, 5);
+            e.hacer(jugadas_spider[jugadas_spider.len() - 1]);
+            while !e.en_fiesta() {
+                rodar(&mut e, 1);
+            }
+            e.elegir_fiesta(1);
+            rodar(&mut e, 105);
+            return println!("{n} cuadros");
+        }
         let mut e = nueva(Mesa::Tapete);
-        rodar(&mut e, 62);
+        e.entrada();
+        rodar(&mut e, 66);
         for &j in &jugadas[..5] {
             e.hacer(j);
             rodar(&mut e, 9);
@@ -236,7 +281,7 @@ fn main() {
         pasar(&mut e, cuadros);
         hacer(&e, &format!("spider-final-{cual}-{cuadros}"));
     }
-    if std::env::args().nth(2).as_deref() == Some("spider") {
+    if modo == "spider" {
         return;
     }
     for mesa in Mesa::TODAS {

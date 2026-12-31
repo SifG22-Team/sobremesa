@@ -424,6 +424,11 @@ impl Escena {
         }
         self.recolocar();
         let mesa = self.partida.mesa();
+        // Las que se quedan en el mazo ya están en su sitio.
+        for c in &mesa.mazo {
+            let f = &mut self.fichas[c.indice()];
+            ((f.x, f.y), f.vuela) = (f.a, false);
+        }
         let puestas = mesa.bases.iter().flatten().chain(&mesa.descarte);
         let turnos: Vec<usize> = if self.partida.jugadas() == 0 {
             // Fila a fila, como se reparte.

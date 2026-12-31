@@ -6,17 +6,27 @@
 
 **The Solitaire and Spider you remember, made of glass and light.<br>Windows, macOS and Linux.**
 
-[Install](#install) &nbsp;·&nbsp; [Play](#play) &nbsp;·&nbsp; [Good to know](#good-to-know) &nbsp;·&nbsp; [Español](README.md)
+[Install](#install) &nbsp;·&nbsp; [Spider](#spider) &nbsp;·&nbsp; [Play](#play) &nbsp;·&nbsp; [Good to know](#good-to-know) &nbsp;·&nbsp; [Español](README.md)
 
 <br>
 
-<img src="docs/img/portada.webp" width="900" alt="A game on the green table: cards are dealt, a hint says what to move, the game autocompletes and the cards bounce away">
+<img src="docs/img/portada.webp" width="900" alt="A game of Solitaire on the green table: cards are dealt, a hint says what to move, the game autocompletes and the cards bounce away">
 
 </div>
 
 The two card games that used to come with your computer, rebuilt from scratch: cards with weight, tables that light up and an ending
 worth winning for. No ads, no account, no rush. *Sobremesa* is Spanish for the time you spend at the table after a meal, which is when
 the cards come out.
+
+## Spider
+
+New in 0.4. Two decks, ten columns and eight runs to complete, with **one suit**, **two** or **all four**.
+
+<div align="center">
+<img src="docs/img/spider-partida.webp" width="900" alt="A game of Spider on the blue table: cards are dealt into ten columns, a finished run flies up card by card, and after the win both decks swirl around">
+<br><br>
+<img src="docs/img/spider-pista-y-escalera.webp" width="900" alt="Left, a Spider hint on the red table: put the 8 of clubs on the 9 of clubs; right, a run of clubs flying up on the Prism table">
+</div>
 
 ## What's in it
 

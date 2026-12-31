@@ -1,6 +1,6 @@
 use super::*;
 use crate::arte::Peso;
-use crate::cuadro::{Caja, Cosa};
+use crate::cuadro::{Caja, Clase, Cosa};
 use crate::interfaz::{miles, Tecla};
 use crate::juego::MODOS;
 use nucleo::baraja::Palo;
@@ -82,11 +82,17 @@ fn pulsar(e: &mut Escena, orden: Orden) {
 
 #[test]
 fn el_reparto_acaba_en_su_sitio() {
-    let mut e = Escena::new(Ajustes::default(), Rc::new(Letras::default()), Carpeta::default(), 1);
-    reposar(&mut e);
-    for f in &e.fichas {
-        assert_eq!((f.x, f.y), f.a);
-        assert_eq!(f.cara, f.boca_arriba as u8 as f32);
+    for mut e in todas() {
+        e.entrada();
+        // Nada más empezar no se amontonan sombras: de cada montón del mazo se pinta poco más que la carta de encima.
+        let sombras =
+            e.cuadro().cosas.iter().filter(|c| matches!(c, Cosa::Pieza(p) if p.clase == Clase::Sombra)).count();
+        assert!(sombras < 16, "{sombras} sombras en el mazo");
+        reposar(&mut e);
+        for f in &e.fichas {
+            assert_eq!((f.x, f.y), f.a);
+            assert_eq!(f.cara, f.boca_arriba as u8 as f32);
+        }
     }
 }
 

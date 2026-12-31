@@ -6,16 +6,26 @@
 
 **El Solitario y el Spider de siempre, con cristal y luz.<br>Windows, macOS y Linux.**
 
-[Instalar](#instalar) &nbsp;·&nbsp; [Jugar](#jugar) &nbsp;·&nbsp; [Lo que conviene saber](#lo-que-conviene-saber) &nbsp;·&nbsp; [English](README.en.md)
+[Instalar](#instalar) &nbsp;·&nbsp; [Spider](#spider) &nbsp;·&nbsp; [Jugar](#jugar) &nbsp;·&nbsp; [Lo que conviene saber](#lo-que-conviene-saber) &nbsp;·&nbsp; [English](README.en.md)
 
 <br>
 
-<img src="docs/img/portada.webp" width="900" alt="Una partida en la mesa verde: se reparten las cartas, una pista dice qué mover, se autocompleta y las cartas acaban botando">
+<img src="docs/img/portada.webp" width="900" alt="Una partida de Solitario en la mesa verde: se reparten las cartas, una pista dice qué mover, se autocompleta y las cartas acaban botando">
 
 </div>
 
 Los dos juegos de cartas que venían con el ordenador, hechos otra vez desde cero: cartas que pesan, mesas que se iluminan y un final
 que da gusto ver. Sin anuncios, sin cuenta y sin prisa.
+
+## Spider
+
+El juego nuevo de la 0.4. Dos barajas, diez columnas y ocho escaleras que completar, con **un palo**, **dos** o **los cuatro**.
+
+<div align="center">
+<img src="docs/img/spider-partida.webp" width="900" alt="Una partida de Spider en la mesa azul: se reparten las cartas en diez columnas, se completa una escalera que sube a su base carta a carta y al ganar las dos barajas giran en remolino">
+<br><br>
+<img src="docs/img/spider-pista-y-escalera.webp" width="900" alt="A la izquierda, una pista del Spider sobre la mesa roja: pon el 8 de tréboles sobre el 9 de tréboles; a la derecha, una escalera de tréboles subiendo a su base en la mesa Prisma">
+</div>
 
 ## Qué tiene
 
