@@ -1,10 +1,12 @@
 // Sin consola detrás en Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+use nucleo::minas::Nivel;
 use nucleo::salida::Salida;
 use sobremesa::ajustes::{Ajustes, Interruptor};
 use sobremesa::arte::{icono_del_programa, Letras, Mesa};
 use sobremesa::escena::{Escena, Orden, Pedido};
+use sobremesa::guia::Guiado;
 use sobremesa::interfaz::{Panel, Tecla};
 use sobremesa::juego::Juego;
 use sobremesa::marcas;
@@ -66,6 +68,7 @@ struct Ventana {
 struct Prueba {
     cuadros: u32,
     total: Duration,
+    peor: Duration,
 }
 
 struct App {
@@ -117,7 +120,12 @@ impl App {
         let semilla = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |t| t.as_millis() as u64);
         // Al comprobar no se toca nada de lo guardado.
         let carpeta = if comprobar { Carpeta::default() } else { Carpeta::del_usuario() };
-        let mut escena = Escena::new(Ajustes::leer(&carpeta), letras.clone(), carpeta, semilla % 1_000_000_000);
+        let (ajustes, semilla) = (Ajustes::leer(&carpeta), semilla % 1_000_000_000);
+        let mut escena = if ajustes.esta(Interruptor::Inicio) {
+            Escena::en_el_inicio(ajustes, letras.clone(), carpeta, semilla)
+        } else {
+            Escena::new(ajustes, letras.clone(), carpeta, semilla)
+        };
         escena.actualizable = !comprobar && nueva::se_puede();
         escena.con_paquete = nueva::con_paquete();
         let encontrada = mensajero.clone();
@@ -232,7 +240,7 @@ impl App {
         let pintor = Pintor::new(device, queue, config.format, self.letras.clone());
         self.escena.semaforo = cfg!(target_os = "macos");
         self.escena.medir(tam.width as f32, tam.height as f32, escala as f32);
-        self.escena.entrada();
+        self.escena.aparecer();
         Ok(Ventana {
             ventana,
             superficie,
@@ -281,7 +289,7 @@ impl App {
                 self.escena.medir(v.config.width as f32, v.config.height as f32, k);
             }
         }
-        let mesa = self.escena.ajustes.mesa;
+        let mesa = self.escena.fondo();
         if v.orla.replace(mesa) != Some(mesa) {
             #[cfg(windows)]
             {
@@ -320,7 +328,9 @@ impl App {
         }
         if let Some(prueba) = &mut self.prueba {
             prueba.cuadros += 1;
-            prueba.total += empieza.elapsed();
+            let tarda = empieza.elapsed();
+            prueba.total += tarda;
+            prueba.peor = prueba.peor.max(tarda);
             return self.comprobar(bucle);
         }
         if !v.visible {
@@ -328,7 +338,7 @@ impl App {
             v.visible = true;
             v.ventana.set_visible(true);
         }
-        if sigue {
+        if sigue || v.pintor.espera() {
             v.ventana.request_redraw();
         } else if self.altavoz.as_mut().is_some_and(Altavoz::descansa) || self.escena.con_reloj() {
             bucle.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(250)));
@@ -344,14 +354,51 @@ impl App {
             return;
         }
         let tanda = prueba.cuadros / TANDA;
-        let que = ["mesa", "menú", "panel", "spider"][tanda as usize - 1];
+        let que = [
+            "inicio",
+            "mesa",
+            "menú",
+            "panel",
+            "spider",
+            "minas",
+            "corazones",
+            "mahjong",
+            "ajedrez",
+            "backgammon",
+            "tintero",
+        ][tanda as usize - 1];
         let ms = std::mem::take(&mut prueba.total).as_secs_f64() * 1000.0 / TANDA as f64;
-        println!("{que}: {ms:.2} ms de media por cuadro");
+        let peor = std::mem::take(&mut prueba.peor).as_secs_f64() * 1000.0;
+        println!("{que}: {ms:.2} ms de media por cuadro, {peor:.0} el que más");
+        // Sin esperar a que acabe lo anterior: aquí los cuadros pueden ir más deprisa que el reloj.
+        self.escena.asentar();
         match tanda {
-            1 => self.escena.orden(Orden::Menu(0)),
-            2 => self.escena.orden(Orden::Panel(Panel::Aspecto)),
+            1 => self.escena.orden(Orden::Juego(Juego::Solitario)),
+            2 => self.escena.orden(Orden::Menu(0)),
+            3 => self.escena.orden(Orden::Panel(Panel::Aspecto)),
             // Pasando de un juego a otro, con las dos barajas volando.
-            3 => self.escena.orden(Orden::Juego(Juego::Spider)),
+            4 => self.escena.orden(Orden::Juego(Juego::Spider)),
+            6 => self.escena.orden(Orden::Juego(Juego::Corazones)),
+            7 => self.escena.orden(Orden::Juego(Juego::Mahjong)),
+            8 => {
+                self.escena.orden(Orden::Juego(Juego::Ajedrez));
+                self.escena.orden(Orden::Cerrar);
+            }
+            9 => {
+                self.escena.orden(Orden::Juego(Juego::Backgammon));
+                self.escena.orden(Orden::Cerrar);
+            }
+            10 => {
+                // Con las bolas rodando, aunque la ventana no se vea.
+                self.escena.orden(Orden::Juego(Juego::Tintero));
+                self.escena.atendida = true;
+                self.escena.orden(Orden::Toca(0));
+            }
+            5 => {
+                // El tablero más grande, llegando.
+                self.escena.ajustes.nivel = Nivel::Experto;
+                self.escena.orden(Orden::Juego(Juego::Buscaminas));
+            }
             _ => {
                 self.marco();
                 #[cfg(windows)]
@@ -451,8 +498,14 @@ impl App {
             ("e", _) | (_, Key::Named(NamedKey::F4)) => Orden::Panel(Panel::Marcas),
             ("h" | "p", _) => Orden::Pista,
             ("a", _) => Orden::Completar,
-            ("j", _) => Orden::Panel(Panel::Juegos),
-            ("m", _) => Orden::Mesa(self.escena.ajustes.mesa.siguiente()),
+            ("j", _) => Orden::Inicio,
+            ("g", _) => Orden::Guia(Guiado::Empieza(self.escena.ajustes.juego)),
+            ("m", _) => Orden::Mesa(self.escena.ajustes.mesa().siguiente()),
+            ("b", _) if self.escena.con_tablero() => Orden::Bandera,
+            ("v", _) if self.escena.ajustes.juego.en_tres() => Orden::Interruptor(Interruptor::Arriba),
+            ("b", _) if self.escena.ajustes.juego.en_tres() => {
+                Orden::Material(self.escena.ajustes.material.siguiente())
+            }
             ("b", _) => Orden::Baraja(self.escena.ajustes.baraja.siguiente()),
             ("s", _) => Orden::Interruptor(Interruptor::Sonido),
             (_, Key::Named(NamedKey::Space)) => Orden::Mazo,
@@ -589,6 +642,8 @@ impl ApplicationHandler<Aviso> for App {
     }
 
     fn user_event(&mut self, bucle: &ActiveEventLoop, aviso: Aviso) {
+        // Que el rato que se llevaba sin pintar no se coma lo que se vaya a avisar ahora.
+        self.al_dia();
         match aviso {
             Aviso::Respuesta(turno, hondo, salida) => self.escena.respuesta(turno, hondo, salida),
             #[cfg(windows)]
@@ -658,6 +713,9 @@ impl ApplicationHandler<Aviso> for App {
                 self.al_dia();
                 self.escena.atendida = dentro;
                 if !dentro {
+                    if self.escena.sin_arrastrar() {
+                        self.escena.cancela();
+                    }
                     self.escena.suelta();
                     self.escena.guardar();
                 }
@@ -699,7 +757,12 @@ impl ApplicationHandler<Aviso> for App {
                 match (button, state) {
                     (MouseButton::Left, ElementState::Pressed) => self.escena.aprieta(),
                     (MouseButton::Left, ElementState::Released) => self.escena.suelta(),
-                    (MouseButton::Right, ElementState::Pressed) => self.escena.orden(Orden::Todo),
+                    (MouseButton::Right, ElementState::Pressed) => self.escena.aprieta_derecho(),
+                    (MouseButton::Right, ElementState::Released) => self.escena.suelta_derecho(),
+                    // Quien viene de otros Buscaminas abre alrededor con la rueda.
+                    (MouseButton::Middle, ElementState::Pressed) if self.escena.con_tablero() => {
+                        self.escena.orden(Orden::Todo)
+                    }
                     _ => {}
                 }
             }
@@ -724,6 +787,7 @@ impl ApplicationHandler<Aviso> for App {
 
     /// Lo último, se cierre como se cierre: guardar y, si hay una versión nueva, dejarla puesta.
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.escena.rematar();
         self.guardar();
         let sola = self.escena.ajustes.esta(Interruptor::Nuevas) && !nueva::con_paquete();
         let mut puesta = self.renacer;

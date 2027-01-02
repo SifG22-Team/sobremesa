@@ -4,60 +4,63 @@
 
 # Sobremesa
 
-**The Solitaire and Spider you remember, made of glass and light.<br>Windows, macOS and Linux.**
+**Eleven table games made of glass and light.<br>Windows, macOS and Linux.**
 
-[Install](#install) &nbsp;·&nbsp; [Spider](#spider) &nbsp;·&nbsp; [Play](#play) &nbsp;·&nbsp; [Good to know](#good-to-know) &nbsp;·&nbsp; [Español](README.md)
+[Install](#install) &nbsp;·&nbsp; [The games](#the-games) &nbsp;·&nbsp; [Play](#play) &nbsp;·&nbsp; [Good to know](#good-to-know) &nbsp;·&nbsp; [Español](README.md)
 
 <br>
 
-<img src="docs/img/portada.webp" width="900" alt="A game of Solitaire on the green table: cards are dealt, a hint says what to move, the game autocompletes and the cards bounce away">
+<img src="docs/img/portada.webp" width="900" alt="The start menu, a game of Solitaire, a Mahjong tower, a move in Chess, the rolling balls of Tintero and the ending, with the cards flying in a figure of eight">
 
 </div>
 
-The two card games that used to come with your computer, rebuilt from scratch: cards with weight, tables that light up and an ending
-worth winning for. No ads, no account, no rush. *Sobremesa* is Spanish for the time you spend at the table after a meal, which is when
-the cards come out.
+The classics, built from scratch: cards with weight, wooden boards, tables that light up and an ending worth winning for. No ads, no
+account, no rush. *Sobremesa* is Spanish for the time you spend at the table after a meal, which is when the cards come out.
 
-## Spider
-
-New in 0.4. Two decks, ten columns and eight runs to complete, with **one suit**, **two** or **all four**.
+## The games
 
 <div align="center">
-<img src="docs/img/spider-partida.webp" width="900" alt="A game of Spider on the blue table: cards are dealt into ten columns, a finished run flies up card by card, and after the win both decks swirl around">
-<br><br>
-<img src="docs/img/spider-pista-y-escalera.webp" width="900" alt="Left, a Spider hint on the red table: put the 8 of clubs on the 9 of clubs; right, a run of clubs flying up on the Prism table">
+<img src="docs/img/juegos.webp" width="900" alt="All eleven games: Solitaire, Spider, FreeCell, Minesweeper, Hearts, Spades, Mahjong, Chess, Draughts, Backgammon and Tintero, plus the guide that teaches you to play">
 </div>
+
+| | |
+|---|---|
+| **Solitario** (Solitaire) | Klondike, drawing one card or three, with standard, Vegas or no scoring |
+| **Spider** | One, two or four suits |
+| **Carta blanca** (FreeCell) | Every card face up from the start, and four free cells |
+| **Buscaminas** (Minesweeper) | Easy, medium, hard or any size you like. The first click is never a mine |
+| **Corazones** (Hearts) | Against three rivals, relaxed or sharp |
+| **Picas** (Spades) | In pairs: bid, then deliver |
+| **Mahjong** | Six towers: Turtle, Dragon, Fox, Castle, Ship and Octopus |
+| **Ajedrez** (Chess) | In 3D, against the computer or a friend |
+| **Damas** (Draughts) | Spanish or English rules |
+| **Backgammon** | With a rival that learned by playing itself |
+| **Tintero** (Inkwell) | Our own: draw strokes of ink to steer each ball into the hole of its colour, at five speeds |
+
+Never played one of them? Click **Aprender** (learn) in the menu for a guided game that explains the rules as they come up.
 
 ## What's in it
 
-- **Two games in one.** Solitaire (Klondike), drawing one card or three, and Spider, with one, two or four suits. Switch whenever you
-  like: the game you leave waits exactly where it was.
-- **Every deal can be won.** The game finds a solution before dealing. While you play, a dot in the top bar tells you whether yours
-  still has a way out. In four-suit Spider, the hard one, it sometimes can't tell, and says so.
-- **Hints that explain.** They say what to move and why, and the card shows you the way. If you've hit a dead end, it tells you how many
-  moves to undo and takes you there.
-- **Autocomplete.** Once everything is face up, it finishes the game for you. If you give up earlier, the computer can finish it so you
-  can see how it was done; that one doesn't count.
-- **A new deal every day** in each game, the same for everyone, with a calendar and your streak.
-- **Your records** for each way of playing: wins, streaks, best time, highest score and fewest moves.
-- **Saves itself.** Close it whenever you like and pick up where you left off.
+- **Hints that explain,** in every game. They say what to do and why, and the computer can make the move for you.
+- **Deals you can win.** In Solitaire, Spider, FreeCell and Mahjong, the game finds a solution before dealing. While you play, a dot in
+  the top bar tells you whether yours still has a way out. With Vegas rules hardly any deal comes out in full, so it makes no promise there.
+- **Every game waits for you.** Switch games or close it whenever you like and pick up where you left off.
+- **A new deal every day** in most games, the same for everyone, with a calendar and your streak.
+- **Your records** for each game and each way of playing: wins, streaks, best time and highest score.
+- **Autocomplete.** In the card games, once everything is face up it finishes for you.
 - **Updates itself.** It downloads the new version, checks it, and switches over when you close it. You can turn this off.
 - **Yours.** No account, no telemetry. The only thing it does online is check GitHub for a new version.
 
+### Eight tables, three decks
+
 <div align="center">
-<img src="docs/img/spider.webp" width="900" alt="Left, a four-suit Spider game with two finished runs; right, the panel to choose a game">
+<img src="docs/img/mesas.webp" width="900" alt="The eight tables: green felt, northern lights, mahogany, red velvet, black marble, prism, woven mat and blue cloth">
 </div>
 
-### Six tables, three decks
+Each table has its own card back, and the light follows your mouse. Boards come in wood, marble or metal, and Mahjong tiles in four styles.
 
 <div align="center">
-<img src="docs/img/mesas.webp" width="900" alt="The six tables: green felt, aurora, mahogany, red velvet, black marble and prism">
-</div>
-
-Each table has its own card back, and the light follows your mouse.
-
-<div align="center">
-<img src="docs/img/pista-y-aspecto.webp" width="900" alt="Left, a hint on the marble table; right, the panel to choose table and deck">
+<img src="docs/img/guia-y-pista.webp" width="900" alt="Left, the guide explains how a Chess piece moves; right, a Solitaire hint on the marble table">
 </div>
 
 ## Install
@@ -79,24 +82,26 @@ From then on it updates itself. With the `.deb` it lets you know and you choose 
 
 ## Play
 
-Drag the cards, or click one to send it to its best spot. In Solitaire, right-click sends every card that can go up to the foundations.
-To switch games, click the icon at the top left or press `J`.
+Pick a game with the mouse, the arrow keys or the numbers. To go back to the menu, click the icon at the top left or press `J`. Drag cards
+and pieces or just click them, and use the right button for help: it sends cards up, plants flags, finds a tile's pair, gives a hint or,
+when dragged, turns the board.
 
 | Key | | Key | |
 |---|---|---|---|
-| `Space` | draw or deal | `N` | new game |
+| `Space` | draw, deal or go on | `N` | new game |
 | `H` | hint | `R` | replay this one |
 | `A` | autocomplete | `D` | game of the day |
 | `Ctrl` `Z` | undo | `E` | your records |
-| `Ctrl` `Y` | redo | `M` · `B` | change table · deck |
+| `Ctrl` `Y` | redo | `M` · `B` | change table · deck or material |
 | `F1` | how to play | `S` | sound |
-| `J` | switch games | `F11` | full screen |
+| `J` | game menu | `G` | learn to play |
+| `V` | board from above | `F11` | full screen |
 | `F10` | menus from the keyboard | | |
 
 On a Mac, undo is `⌘` `Z` and redo is `⇧` `⌘` `Z`.
 
-Under **Opciones** (options) you can draw one card or three and pick standard, Vegas or no scoring; in Spider, that is where you choose
-the suits. In both, you decide how much the game does on its own.
+**Opciones** (options) has what each game needs: how you draw, the suits, the level, the rivals, the tower or the rules, and how much the
+game does on its own.
 
 ## Good to know
 
@@ -107,7 +112,7 @@ the suits. In both, you decide how much the game does on its own.
 - **Your records** live in `%APPDATA%\Sobremesa`, `~/Library/Application Support/Sobremesa` or `~/.config/sobremesa`. They are plain
   text files: copy them to take them to another computer.
 
-> **Version 0.4.** Built and tested on Windows 11 ARM64. On macOS and Linux it passes automated tests that open and use it for real, but
+> **Version 0.5.** Built and tested on Windows 11 ARM64. On macOS and Linux it passes automated tests that open and use it for real, but
 > we haven't played it there every day yet. If something breaks, [let us know](../../issues).
 
 ## Building it
@@ -125,7 +130,11 @@ On Linux you also need `libasound2-dev` and `pkg-config`. The code and its comme
 
 ## License
 
-[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer. The court cards are by Dmitry Fomin, in the public domain.
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer. The court cards are by Dmitry Fomin and the
+Mahjong tiles by FluffyStuff, both in the public domain.
 Everything that comes from others is listed in [LICENCIAS.md](LICENCIAS.md).
+
+Sobremesa is an independent project by SifG22. It is not made, endorsed or sponsored by Microsoft, and contains none of its code,
+art or sounds. Windows is a trademark of Microsoft; macOS, of Apple; and Linux, of Linus Torvalds.
 
 <div align="center"><br>A game by <a href="https://github.com/SifG22-Team">SifG22</a> · support@sifg.net</div>

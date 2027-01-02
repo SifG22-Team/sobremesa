@@ -3,6 +3,7 @@
 use crate::arte::{Peso, DORSO};
 use crate::escena::{Escena, Orden};
 use crate::juego::Juego;
+use crate::mundo3::Mundo3;
 use crate::pistas::Pista;
 use nucleo::partida::{Jugada, Sitio};
 
@@ -21,6 +22,22 @@ pub enum Clase {
     Muestra = 9,
     /// Un color sin más.
     Liso = 10,
+    /// Una baldosa del Buscaminas.
+    Vidrio = 11,
+    /// Una ficha del Mahjong, con su canto.
+    Ficha = 12,
+    /// Una casilla abierta del Buscaminas.
+    Suelo = 13,
+    /// El trozo de la lámina de los tableros en tres dimensiones que cae justo ahí.
+    Tablero = 14,
+    /// El suelo del Tintero. En `hondo`, lo que mide una casilla.
+    Papel = 18,
+    /// Un muro del Tintero. En `cara`, de qué tipo es, una semilla y el destello de un golpe.
+    Bloque = 19,
+    /// Donde caen las bolas.
+    Hoyo = 20,
+    /// Una bola de vidrio. En `cara`, el eje sobre el que rueda y cuánto lleva girado.
+    Bola = 21,
 }
 
 /// Un rectángulo que pintar. `dibujo` es el sitio en la lámina de cartas.
@@ -37,8 +54,13 @@ pub struct Pieza {
     /// 1 de frente, 0 de canto.
     pub vuelta: f32,
     pub opaca: f32,
-    /// En `Barra`, lo oscuro que es el cristal; en `Liso`, el grosor si solo se quiere el borde.
+    /// En `Barra`, lo oscuro que es el cristal; en `Liso`, el grosor si solo se quiere el borde; en `Muestra`, cuánto
+    /// se apaga por abajo.
     pub realce: f32,
+    /// En `Ficha`, hacia dónde cae el canto y cuánto asoma.
+    pub hondo: (f32, f32),
+    /// En `Ficha`, el color de la cara y si es oscura. En lo del Tintero, lo que dice cada clase.
+    pub cara: [f32; 4],
 }
 
 pub(crate) const BASE: Pieza = Pieza {
@@ -52,6 +74,8 @@ pub(crate) const BASE: Pieza = Pieza {
     vuelta: 1.0,
     opaca: 1.0,
     realce: 0.0,
+    hondo: (0.0, 0.0),
+    cara: [0.0; 4],
 };
 
 #[derive(Clone, Debug)]
@@ -62,6 +86,8 @@ pub struct Texto {
     /// Borde izquierdo y línea de base. En un `Peso::Dibujo`, la esquina de arriba.
     pub en: (f32, f32),
     pub color: [f32; 4],
+    /// Cuánto crece desde su centro, sin volver a pintarlo.
+    pub escala: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -70,8 +96,8 @@ pub enum Cosa {
     Texto(Texto),
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Caja {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Caja {
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -109,6 +135,8 @@ pub struct Cuadro {
     /// Desde aquí va por encima del cristal: lo anterior se ve desenfocado a través de él.
     pub corte: Option<usize>,
     pub(crate) zonas: Vec<Zona>,
+    /// Los tableros en tres dimensiones. Cada uno se ve donde haya una pieza de clase `Tablero`.
+    pub(crate) mundos: Vec<Mundo3>,
 }
 
 impl Cuadro {
@@ -126,10 +154,17 @@ impl Escena {
         let mut c = Cuadro::default();
         let medio = (self.tam.0 / 2.0, self.tam.1 / 2.0);
         c.pieza(Pieza { centro: medio, medio, ..BASE });
-        self.huecos(&mut c, 1.0 - self.fiesta.map_or(0.0, |t| (t / 0.8).min(1.0)));
-        self.cartas(&mut c);
-        self.fantasma(&mut c);
-        for ch in &self.chispas {
+        let en_juego = !self.se_ve_el_inicio();
+        if en_juego && self.minas.is_some() {
+            self.pintar_tablero(&mut c);
+        } else if let (true, Some(o)) = (en_juego, &self.otro) {
+            o.pintar(&self.ventana(), &mut c);
+        } else if en_juego {
+            self.huecos(&mut c, 1.0 - self.fiesta.map_or(0.0, |t| (t / 0.8).min(1.0)));
+            self.cartas(&mut c);
+            self.fantasma(&mut c);
+        }
+        for ch in self.chispas.iter().filter(|_| en_juego) {
             let queda = 1.0 - ch.lleva / ch.dura;
             let brilla = (ch.lleva / 0.06).min(1.0) * queda * (0.75 + 0.25 * (ch.lleva * 31.0 + ch.x).sin());
             let [r, g, b] = ch.color;
@@ -200,6 +235,9 @@ impl Escena {
         }
         for i in 0..mesa.bases.len() {
             hueco(self.sitio_hueco(Sitio::Base(i)), marcado(Sitio::Base(i)));
+        }
+        for i in 0..mesa.celdas.len() {
+            hueco(self.sitio_hueco(Sitio::Celda(i)), marcado(Sitio::Celda(i)));
         }
         for i in (0..mesa.columnas.len()).filter(|&i| mesa.columnas[i].vistas.is_empty()) {
             hueco(self.sitio_hueco(Sitio::Columna(i)), marcado(Sitio::Columna(i)));
@@ -285,7 +323,7 @@ impl Escena {
                 ..BASE
             });
         }
-        let dibujo = if clase == Clase::Cara { f.dibujo } else { self.ajustes.mesa.dorso() };
+        let dibujo = if clase == Clase::Cara { f.dibujo } else { self.ajustes.mesa().dorso() };
         let radio = self.m.radio * u * enorme;
         c.pieza(Pieza { clase, centro, medio: grande, dibujo, radio, giro, vuelta, realce: f.realce * 0.55, ..BASE });
     }
@@ -322,9 +360,9 @@ impl Escena {
                 let Some(encima) = mazo.last().map(punto) else { return };
                 let adonde: Vec<_> = match self.juego() {
                     Juego::Solitario => vec![self.sitio_hueco(Sitio::Descarte)],
-                    Juego::Spider => (0..self.m.columnas).map(|i| self.sitio_libre(Sitio::Columna(i))).collect(),
+                    _ => (0..self.m.columnas).map(|i| self.sitio_libre(Sitio::Columna(i))).collect(),
                 };
-                (adonde.into_iter().map(|a| (self.ajustes.mesa.dorso(), encima, a)).collect(), Clase::Dorso)
+                (adonde.into_iter().map(|a| (self.ajustes.mesa().dorso(), encima, a)).collect(), Clase::Dorso)
             }
         };
         let medio = (self.ancho_carta() / 2.0, (self.m.alto * u).round() / 2.0);

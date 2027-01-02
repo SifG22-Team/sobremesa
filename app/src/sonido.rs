@@ -38,6 +38,15 @@ struct Muestras {
     palo: Arc<[f32]>,
     pista: Arc<[f32]>,
     clic: Arc<[f32]>,
+    vidrio: Arc<[f32]>,
+    bandera: Arc<[f32]>,
+    bum: Arc<[f32]>,
+    estallido: Arc<[f32]>,
+    pieza: Arc<[f32]>,
+    dados: Arc<[f32]>,
+    canica: Arc<[f32]>,
+    choque: Arc<[f32]>,
+    tinta: Arc<[f32]>,
 }
 
 /// Filtro de paso de banda de segundo orden.
@@ -189,6 +198,62 @@ impl Muestras {
                 .acabar(0.46),
             pista: nuevo(0.9).cristal(0.0, nota(7), 0.26, 0.4).cristal(0.11, nota(9), 0.36, 0.4).acabar(0.20),
             clic: nuevo(0.08).papel(0.0, 3000.0, 1.1, 0.0006, 0.005, 1.6).golpe(0.0, 420.0, 0.010, 0.5).acabar(0.13),
+            // Una uña en una copa fina, muy corta.
+            vidrio: nuevo(0.26)
+                .papel(0.0, 5200.0, 1.2, 0.0006, 0.006, 1.0)
+                .golpe(0.0, 240.0, 0.016, 0.35)
+                .cristal(0.001, nota(9), 0.060, 0.40)
+                .acabar(0.20),
+            // El mástil que se clava y la tela que se asienta.
+            bandera: nuevo(0.28)
+                .golpe(0.0, 210.0, 0.028, 0.9)
+                .papel(0.0, 1700.0, 0.8, 0.0008, 0.012, 1.4)
+                .papel(0.030, 3000.0, 0.8, 0.020, 0.040, 0.5)
+                .acabar(0.34),
+            bum: nuevo(1.5)
+                .golpe(0.0, 46.0, 0.34, 1.4)
+                .golpe(0.0, 83.0, 0.16, 0.8)
+                .papel(0.0, 420.0, 0.5, 0.002, 0.20, 2.6)
+                .papel(0.0, 1900.0, 0.6, 0.001, 0.070, 1.6)
+                .acabar(0.54),
+            // Madera contra madera, con el fieltro de la base.
+            pieza: nuevo(0.20)
+                .golpe(0.0, 205.0, 0.022, 1.0)
+                .golpe(0.0, 515.0, 0.011, 0.45)
+                .papel(0.0, 1500.0, 0.8, 0.0006, 0.008, 1.6)
+                .acabar(0.34),
+            dados: (0..9)
+                .fold(nuevo(1.15), |t, i| {
+                    // Cada bote llega antes que el anterior y suena menos.
+                    let cuando = 0.86 * (1.0 - (1.0 - i as f32 / 9.0).powf(1.7)) + (i * 5 % 3) as f32 * 0.011;
+                    let fuerza = 1.0 - i as f32 * 0.085;
+                    t.golpe(cuando, 560.0 + (i * 7 % 5) as f32 * 74.0, 0.014, 0.55 * fuerza).papel(
+                        cuando,
+                        2300.0,
+                        0.9,
+                        0.0006,
+                        0.007,
+                        1.5 * fuerza,
+                    )
+                })
+                .acabar(0.30),
+            // Vidrio contra porcelana, vidrio contra vidrio, y una gota que bota.
+            canica: nuevo(0.18)
+                .cristal(0.0, 1980.0, 0.028, 0.55)
+                .golpe(0.0, 620.0, 0.012, 0.60)
+                .papel(0.0, 4100.0, 0.9, 0.0005, 0.005, 1.0)
+                .acabar(0.28),
+            choque: nuevo(0.22)
+                .cristal(0.0, 2960.0, 0.040, 0.60)
+                .cristal(0.0, 3370.0, 0.026, 0.32)
+                .papel(0.0, 5200.0, 0.9, 0.0004, 0.004, 0.9)
+                .acabar(0.26),
+            tinta: nuevo(0.26)
+                .golpe(0.0, 236.0, 0.046, 1.0)
+                .golpe(0.0, 472.0, 0.020, 0.30)
+                .papel(0.0, 1100.0, 0.7, 0.002, 0.016, 0.7)
+                .acabar(0.32),
+            estallido: nuevo(0.55).golpe(0.0, 70.0, 0.11, 1.0).papel(0.0, 760.0, 0.6, 0.001, 0.070, 1.8).acabar(0.24),
         }
     }
 }
@@ -262,6 +327,7 @@ impl Altavoz {
     /// `lado` va de -1 (izquierda) a 1 (derecha).
     pub fn toca(&mut self, sonido: Sonido, lado: f32) {
         let m = &self.muestras;
+        let (mut tono, mut fuerza) = (1.0, 1.0);
         let (datos, varia) = match sonido {
             Sonido::Carta => (&m.carta, 0.10),
             Sonido::Roce => (&m.roce, 0.14),
@@ -274,16 +340,32 @@ impl Altavoz {
             Sonido::Palo => (&m.palo, 0.0),
             Sonido::Pista => (&m.pista, 0.0),
             Sonido::Clic => (&m.clic, 0.06),
+            Sonido::Vidrio(pasos) => {
+                tono = 2f32.powf(pasos as f32 / 12.0);
+                (&m.vidrio, 0.03)
+            }
+            Sonido::Bandera => (&m.bandera, 0.08),
+            Sonido::Bum => (&m.bum, 0.0),
+            Sonido::Estallido => (&m.estallido, 0.25),
+            Sonido::Pieza => (&m.pieza, 0.12),
+            Sonido::Dados => (&m.dados, 0.08),
+            Sonido::Canica(f) | Sonido::Choque(f) => {
+                // Cuanto más fuerte el golpe, más alto y un poco más claro.
+                let f = (f as f32 / 10.0).min(1.0);
+                (tono, fuerza) = (0.95 + 0.10 * f, 0.18 + 0.82 * f);
+                (if matches!(sonido, Sonido::Canica(_)) { &m.canica } else { &m.choque }, 0.05)
+            }
+            Sonido::Tinta => (&m.tinta, 0.08),
         };
         // Nunca dos veces igual: cada carta suena un poco más aguda o más grave.
-        let paso = 1.0 + (self.azar.hasta(2001) as f32 / 1000.0 - 1.0) * varia;
+        let paso = tono * (1.0 + (self.azar.hasta(2001) as f32 / 1000.0 - 1.0) * varia);
         let lado = lado.clamp(-1.0, 1.0) * 0.55;
         let voz = Voz {
             datos: datos.clone(),
             pos: 0.0,
             paso,
-            izquierda: (1.0 - lado).min(1.0),
-            derecha: (1.0 + lado).min(1.0),
+            izquierda: (1.0 - lado).min(1.0) * fuerza,
+            derecha: (1.0 + lado).min(1.0) * fuerza,
         };
         if self.voces.send(voz).is_ok() {
             self.activas.fetch_add(1, Ordering::Relaxed);
@@ -326,6 +408,15 @@ mod pruebas {
                 &m.palo,
                 &m.pista,
                 &m.clic,
+                &m.vidrio,
+                &m.bandera,
+                &m.bum,
+                &m.estallido,
+                &m.pieza,
+                &m.dados,
+                &m.canica,
+                &m.choque,
+                &m.tinta,
             ];
             todas.extend(&m.notas);
             for (i, onda) in todas.into_iter().enumerate() {

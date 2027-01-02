@@ -26,8 +26,9 @@ Recommends: curl, pkexec | policykit-1
 Section: games
 Priority: optional
 Homepage: https://github.com/SifG22-Team/sobremesa
-Description: El Solitario y el Spider de siempre, con cristal y luz
- Klondike y Spider con seis mesas, tres barajas, pistas que explican la jugada,
- autocompletado y una partida nueva cada día.
+Description: Once juegos de mesa, con cristal y luz
+ Solitario, Spider, Carta blanca, Buscaminas, Corazones, Picas, Mahjong, Ajedrez,
+ Damas, Backgammon y Tintero, con pistas que explican la jugada y una guía que
+ enseña a jugar a cada uno.
 FIN
 dpkg-deb --root-owner-group --build "$raiz" "$salida"

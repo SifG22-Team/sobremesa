@@ -19,12 +19,18 @@ pub struct Marca {
     pub movimientos: Option<u32>,
 }
 
-#[derive(Clone, Default, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Marcas {
     /// Una por modo, en el orden de `MODOS`.
     pub de: [Marca; MODOS.len()],
     /// Los días ganados en cada juego, contados desde siempre (día juliano).
     pub dias: [BTreeSet<i32>; Juego::TODOS.len()],
+}
+
+impl Default for Marcas {
+    fn default() -> Self {
+        Marcas { de: std::array::from_fn(|_| Marca::default()), dias: Default::default() }
+    }
 }
 
 impl Marcas {
@@ -42,7 +48,13 @@ impl Marcas {
         m.racha = 0;
     }
 
+    /// Las tablas: se ha jugado y no se ha ganado, pero la racha sigue.
+    pub fn empata(&mut self, modo: usize) {
+        self.de[modo].jugadas += 1;
+    }
+
     /// Apunta una victoria y devuelve lo que se ha mejorado. La primera no cuenta como mejora.
+    /// Sin segundos es que se ha jugado sin reloj.
     pub fn gana(&mut self, modo: usize, segundos: u32, puntos: Option<u32>, movimientos: u32) -> Vec<&'static str> {
         let m = &mut self.de[modo];
         m.jugadas += 1;
@@ -50,7 +62,8 @@ impl Marcas {
         m.racha += 1;
         m.mejor_racha = m.mejor_racha.max(m.racha);
         let mut mejoras = Vec::new();
-        if m.tiempo.is_some_and(|t| segundos < t) {
+        let segundos = (segundos > 0).then_some(segundos);
+        if segundos.zip(m.tiempo).is_some_and(|(s, t)| s < t) {
             mejoras.push("Tu mejor tiempo");
         }
         if puntos.zip(m.puntos).is_some_and(|(p, antes)| p > antes) {
@@ -59,7 +72,7 @@ impl Marcas {
         if m.movimientos.is_some_and(|n| movimientos < n) {
             mejoras.push("Tu partida más corta");
         }
-        m.tiempo = Some(m.tiempo.map_or(segundos, |t| t.min(segundos)));
+        m.tiempo = m.tiempo.into_iter().chain(segundos).min();
         m.puntos = m.puntos.max(puntos);
         m.movimientos = Some(m.movimientos.map_or(movimientos, |n| n.min(movimientos)));
         mejoras
@@ -194,6 +207,12 @@ pub fn columna(dia: i32) -> u8 {
 mod pruebas {
     use super::*;
 
+    fn con_dias(juego: Juego, dias: BTreeSet<i32>) -> Marcas {
+        let mut m = Marcas::default();
+        m.dias[juego as usize] = dias;
+        m
+    }
+
     #[test]
     fn se_leen_las_marcas_guardadas() {
         let mut m = Marcas::default();
@@ -209,15 +228,12 @@ mod pruebas {
         assert_eq!((m.de[0].jugadas, m.de[0].ganadas, m.de[0].racha, m.de[0].mejor_racha), (4, 3, 0, 3));
         assert_eq!((m.de[0].tiempo, m.de[0].puntos, m.de[0].movimientos), (Some(150), Some(901), Some(119)));
         assert_eq!(Marcas::entender(&m.escritas()), m);
-        assert_eq!(
-            Marcas::entender("robar 1 = 3 a\nbasura\ndías = x 5"),
-            Marcas { dias: [[5].into(), [].into()], ..Marcas::default() }
-        );
+        assert_eq!(Marcas::entender("robar 1 = 3 a\nbasura\ndías = x 5"), con_dias(Juego::Solitario, [5].into()));
     }
 
     #[test]
     fn los_dias_seguidos_aguantan_hasta_que_se_falla_uno() {
-        let m = Marcas { dias: [[].into(), [10, 12, 13, 14].into()], ..Marcas::default() };
+        let m = con_dias(Juego::Spider, [10, 12, 13, 14].into());
         assert_eq!([14, 15, 16, 12, 11].map(|hoy| m.dias_seguidos(Juego::Spider, hoy)), [3, 3, 0, 1, 1]);
         assert_eq!(m.dias_seguidos(Juego::Solitario, 14), 0);
     }

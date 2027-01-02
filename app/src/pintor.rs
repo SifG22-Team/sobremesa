@@ -1,22 +1,30 @@
 //! Lleva la escena a la tarjeta gráfica. Vale igual para la ventana que para una imagen sin ventana.
 
-use crate::arte::{lamina, Baraja, Letras, Mesa, Peso};
+use crate::arte::{es_ficha, lamina, Baraja, Letras, Mesa, Peso};
 use crate::cuadro::{Clase, Cosa, Texto};
 use crate::escena::Escena;
+use crate::pintor3::Pintor3;
 use bytemuck::{Pod, Zeroable};
 use resvg::tiny_skia::Pixmap;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::time::Instant;
 use wgpu::*;
 
 const LETRA: f32 = 5.0;
 const DIBUJO: f32 = 7.0;
+/// Un dibujo tallado en una ficha.
+const GRABADO: f32 = 17.0;
 /// Lado de la lámina donde se guardan los textos ya pintados.
 const LADO: u32 = 2048;
 /// El velo es la misma mesa, más pequeño y con menos detalle: hace de cristal esmerilado.
 const REDUCIR: u32 = 6;
-/// Las mesas en pequeño, para elegirlas: tres por fila.
-const MINI: (u32, u32) = (288, 162);
+/// Lo que tardan en aparecer los tableros cuando por fin están listos.
+const ACLARA: f32 = 0.30;
+/// Las mesas en pequeño, para elegirlas.
+const MINI: (u32, u32) = (640, 360);
+const MINIS: (u32, u32) = (4, (Mesa::TODAS.len() as u32).div_ceil(4));
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -64,12 +72,25 @@ pub struct Pintor {
     /// Veces que se ha llenado la lámina de textos.
     llenas: u32,
     fondo: Option<Fondo>,
+    /// Los tableros en tres dimensiones. La gráfica tarda más de un segundo en prepararlos, así que se hace en otro
+    /// hilo la primera vez que hacen falta.
+    tres: Option<Pintor3>,
+    llega: Option<Receiver<Pintor3>>,
+    /// Si no se han podido preparar: no se vuelve a intentar, y se juega sin ellos.
+    sin_tableros: bool,
+    /// Desde cuándo se ven.
+    desde: Option<Instant>,
+    /// Para las fotos: espera a que esté todo en vez de pintar sin los tableros.
+    pub sin_prisa: bool,
+    /// Lo que hay en lugar de sus láminas cuando no está.
+    nada: TextureView,
 }
 
 /// Lo que depende del tamaño de la ventana y de la baraja.
 struct Fondo {
     tam: (u32, u32),
     carta: (u32, Baraja),
+    con_tres: bool,
     /// Con qué luz y qué mesa está pintado.
     pintado: (f32, Option<Mesa>),
     vistas: [TextureView; 2],
@@ -183,7 +204,7 @@ impl Pintor {
             .create_bind_group_layout(&BindGroupLayoutDescriptor { label: Some("mesa"), entries: &[uniforme(0)] });
         let molde = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("piezas"),
-            entries: &[uniforme(0), suave, imagen(2), imagen(3), imagen(4), imagen(5), imagen(6)],
+            entries: &[uniforme(0), suave, imagen(2), imagen(3), imagen(4), imagen(5), imagen(6), imagen(7)],
         });
         let molde_velo = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("velo"),
@@ -242,8 +263,8 @@ impl Pintor {
         let mesas = [mesa_nueva(), mesa_nueva()];
         let solido = PrimitiveTopology::TriangleList;
         let tuberia_mesa = tuberia(&codigo_mesa, "pintar", &molde_mesa, TextureFormat::Rgba8Unorm, None, solido, &[]);
-        let minis =
-            textura(&device, MINI.0 * 3, MINI.1 * 2, TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
+        let minis = textura(&device, MINI.0 * MINIS.0, MINI.1 * MINIS.1, TextureUsages::RENDER_ATTACHMENT)
+            .create_view(&Default::default());
         let mut orden = device.create_command_encoder(&Default::default());
         {
             let mut p = pase(&mut orden, &minis);
@@ -252,7 +273,7 @@ impl Pintor {
                 let (buffer, grupo) = mesa_nueva();
                 let valores = [6.0, 0.6, MINI.0 as f32 / MINI.1 as f32, i as f32];
                 queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&valores));
-                let (x, y) = ((i % 3 * MINI.0) as f32, (i / 3 * MINI.1) as f32);
+                let (x, y) = ((i % MINIS.0 * MINI.0) as f32, (i / MINIS.0 * MINI.1) as f32);
                 p.set_viewport(x, y, MINI.0 as f32, MINI.1 as f32, 0.0, 1.0);
                 p.set_bind_group(0, &grupo, &[]);
                 p.draw(0..3, 0..1);
@@ -294,6 +315,12 @@ impl Pintor {
             pintados: HashMap::new(),
             libre: (0, 0, 0),
             fondo: None,
+            tres: None,
+            llega: None,
+            sin_tableros: false,
+            desde: None,
+            sin_prisa: false,
+            nada: textura(&device, 1, 1, TextureUsages::COPY_DST).create_view(&Default::default()),
             mesas,
             molde,
             letras,
@@ -311,9 +338,55 @@ impl Pintor {
         })
     }
 
-    fn preparar(&mut self, escena: &Escena, tam: (u32, u32)) {
+    /// Empieza a preparar los tableros, o los recoge si ya están.
+    fn traer_los_tableros(&mut self) {
+        let (device, queue) = (&self.device, &self.queue);
+        let llega = self.llega.get_or_insert_with(|| {
+            let (manda, llega) = channel();
+            let (device, queue) = (device.clone(), queue.clone());
+            std::thread::spawn(move || {
+                // Si ya no lo espera nadie, da igual.
+                let _ = manda.send(Pintor3::new(&device, &queue, (1, 1)));
+            });
+            llega
+        });
+        let listo =
+            if self.sin_prisa { llega.recv().map_err(|_| TryRecvError::Disconnected) } else { llega.try_recv() };
+        match listo {
+            Ok(tres) => {
+                (self.tres, self.llega) = (Some(tres), None);
+                self.desde = (!self.sin_prisa).then(Instant::now);
+            }
+            Err(TryRecvError::Disconnected) => (self.llega, self.sin_tableros) = (None, true),
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Si hay que volver a pintar aunque nada se mueva: faltan los tableros o acaban de llegar.
+    pub fn espera(&self) -> bool {
+        self.llega.is_some() || self.claros() < 1.0
+    }
+
+    /// Lo que se ven ya los tableros.
+    fn claros(&self) -> f32 {
+        self.desde.map_or(1.0, |t| (t.elapsed().as_secs_f32() / ACLARA).min(1.0))
+    }
+
+    fn preparar(&mut self, escena: &Escena, tam: (u32, u32), con_tres: bool) {
+        if con_tres && self.tres.is_none() && !self.sin_tableros {
+            self.traer_los_tableros();
+        }
+        let con_tres = con_tres && self.tres.is_some();
+        let otra = match &mut self.tres {
+            Some(t) if con_tres => t.medir(&self.device, tam),
+            Some(t) => {
+                t.soltar(&self.device);
+                false
+            }
+            None => false,
+        };
         let carta = (escena.ancho_carta().max(8.0) as u32, escena.ajustes.baraja);
-        let vale = |f: &Fondo| f.tam == tam && f.carta == carta;
+        let vale = |f: &Fondo| !otra && f.tam == tam && f.carta == carta && f.con_tres == con_tres;
         if self.fondo.as_ref().is_some_and(vale) {
             return;
         }
@@ -343,6 +416,7 @@ impl Pintor {
             self.queue.write_buffer(buffer, 0, bytemuck::cast_slice(&[x, y, 0.0, 0.0]));
         }
         let rotulos = self.rotulos.create_view(&Default::default());
+        let tablero = self.tres.as_ref().filter(|_| con_tres).map_or(&self.nada, |t| &t.vista);
         let imagen = |binding, vista| BindGroupEntry { binding, resource: BindingResource::TextureView(vista) };
         let suave = BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&self.muestra) };
         let grupo_de = |mesa, velo| {
@@ -357,6 +431,7 @@ impl Pintor {
                     imagen(4, &cartas),
                     imagen(5, &rotulos),
                     imagen(6, &self.minis),
+                    imagen(7, tablero),
                 ],
             })
         };
@@ -376,6 +451,7 @@ impl Pintor {
         self.fondo = Some(Fondo {
             tam,
             carta,
+            con_tres,
             pintado: (0.0, None),
             vistas,
             cartas,
@@ -418,8 +494,8 @@ impl Pintor {
     }
 
     pub fn pintar(&mut self, escena: &Escena, vista: &TextureView, tam: (u32, u32), escala: f32) {
-        self.preparar(escena, tam);
         let cuadro = escena.cuadro();
+        self.preparar(escena, tam, !cuadro.mundos.is_empty());
         // Si la lámina de textos se llena a mitad, los ya colocados en este cuadro no valen: se repite.
         let (mut crudas, mut corte);
         loop {
@@ -447,13 +523,17 @@ impl Pintor {
         self.queue.write_buffer(&self.mundo, 0, bytemuck::cast_slice(&mundo));
 
         let mut orden = self.device.create_command_encoder(&Default::default());
+        if let Some(tres) = self.tres.as_mut().filter(|_| !cuadro.mundos.is_empty()) {
+            tres.pintar(&self.device, &self.queue, &mut orden, &cuadro.mundos);
+        }
         let fondo = self.fondo.as_mut().expect("recién preparado");
         // La mesa solo se vuelve a pintar si ha cambiado o ha crecido la luz.
-        let como = (escena.avance, Some(escena.ajustes.mesa));
+        let mesa = escena.fondo();
+        let como = (escena.avance, Some(mesa));
         if fondo.pintado != como {
             fondo.pintado = como;
             for ((datos, grupo), (vista, detalle)) in self.mesas.iter().zip(fondo.vistas.iter().zip([6.0f32, 0.0])) {
-                let valores = [detalle, escena.avance, tam.0 as f32 / tam.1 as f32, escena.ajustes.mesa as u32 as f32];
+                let valores = [detalle, escena.avance, tam.0 as f32 / tam.1 as f32, mesa as u32 as f32];
                 self.queue.write_buffer(datos, 0, bytemuck::cast_slice(&valores));
                 let mut p = pase(&mut orden, vista);
                 p.set_pipeline(&self.tuberia_mesa);
@@ -499,6 +579,7 @@ impl Pintor {
     fn crudas(&mut self, cosas: &[Cosa], corte: Option<usize>) -> (Vec<Cruda>, Option<u32>) {
         let mut crudas = Vec::with_capacity(cosas.len());
         let mut donde = None;
+        let claros = self.claros();
         for (i, cosa) in cosas.iter().enumerate() {
             if corte == Some(i) {
                 donde = Some(crudas.len() as u32);
@@ -507,8 +588,13 @@ impl Pintor {
                 Cosa::Pieza(p) => {
                     let sitios = &self.fondo.as_ref().expect("recién preparado").sitios;
                     let uv = match p.clase {
-                        Clase::Muestra => [(p.dibujo % 3) as f32 / 3.0, (p.dibujo / 3) as f32 / 2.0, 1.0 / 3.0, 0.5],
+                        Clase::Muestra => {
+                            let (x, y) = (p.dibujo as u32 % MINIS.0, p.dibujo as u32 / MINIS.0);
+                            let (w, h) = (1.0 / MINIS.0 as f32, 1.0 / MINIS.1 as f32);
+                            [x as f32 * w, y as f32 * h, w, h]
+                        }
                         Clase::Cara | Clase::Dorso => sitios[p.dibujo],
+                        Clase::Ficha | Clase::Bloque | Clase::Bola => p.cara,
                         _ => [0.0; 4],
                     };
                     crudas.push(Cruda {
@@ -517,19 +603,29 @@ impl Pintor {
                         uv,
                         tinte: p.tinte,
                         forma: [p.clase as u32 as f32, p.radio, p.giro, p.vuelta],
-                        extra: [p.opaca, p.realce, 0.0, 0.0],
+                        extra: [
+                            if p.clase == Clase::Tablero { p.opaca * claros } else { p.opaca },
+                            p.realce,
+                            p.hondo.0,
+                            p.hondo.1,
+                        ],
                     });
                 }
                 Cosa::Texto(t) if !t.texto.is_empty() && t.color[3] > 0.0 => {
                     let Some(r) = self.rotulo(t) else { continue };
                     let dibujo = t.peso == Peso::Dibujo;
+                    let clase = match dibujo {
+                        true if es_ficha(&t.texto) => GRABADO,
+                        true => DIBUJO,
+                        false => LETRA,
+                    };
                     let en = if dibujo { t.en } else { (t.en.0 - 2.0, t.en.1 - r.base) };
                     crudas.push(Cruda {
                         centro: [en.0.round() + r.tam.0 / 2.0, en.1.round() + r.tam.1 / 2.0],
-                        medio: [r.tam.0 / 2.0, r.tam.1 / 2.0],
+                        medio: [r.tam.0 / 2.0 * t.escala, r.tam.1 / 2.0 * t.escala],
                         uv: r.uv,
                         tinte: t.color,
-                        forma: [if dibujo { DIBUJO } else { LETRA }, 0.0, 0.0, 1.0],
+                        forma: [clase, 0.0, 0.0, 1.0],
                         extra: [if dibujo { t.color[3] } else { 1.0 }, 0.0, 0.0, 0.0],
                     });
                 }
@@ -538,5 +634,14 @@ impl Pintor {
         }
         // Si detrás del corte no hay nada que se vea, no hace falta desenfocar.
         (crudas, donde)
+    }
+}
+
+impl Drop for Pintor {
+    fn drop(&mut self) {
+        // Si se cierra nada más abrir, la gráfica no se puede ir mientras otro hilo la está usando.
+        if let Some(llega) = self.llega.take() {
+            let _ = llega.recv();
+        }
     }
 }

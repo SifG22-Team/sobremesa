@@ -267,3 +267,28 @@ fn solo_es_segura_la_carta_que_ya_no_hace_falta() {
         assert_eq!(p.segura(c), c.valor() <= 2, "{c:?} con las bases vacías");
     }
 }
+
+/// En Las Vegas se repasa el mazo pocas veces, y lo que se da por bueno tiene que poder jugarse así.
+#[test]
+fn en_vegas_el_camino_cuenta_con_los_repasos() {
+    for robar in [1, 3] {
+        let reglas = Reglas::Solitario { robar, puntos: Puntos::Vegas };
+        let (mut peor, mut saltadas) = (0.0f64, 0);
+        for desde in (0..10).map(|n| n * 1000) {
+            let t = std::time::Instant::now();
+            let (numero, jugadas) = con_salida(desde, reglas);
+            peor = peor.max(t.elapsed().as_secs_f64() * 1000.0);
+            saltadas += numero - desde;
+            let mut p = Partida::new(numero, reglas);
+            for (i, j) in jugadas.iter().enumerate() {
+                // Y desde cualquier punto del camino se sigue viendo cómo acabarla.
+                if i == jugadas.len() / 2 {
+                    assert_ne!(buscar(p.mesa(), reglas, Empeno::Mucho, &|| true), Salida::No);
+                }
+                assert!(p.jugar(*j), "la {numero} robando {robar} no se deja jugar");
+            }
+            assert!(p.ganada() && p.mesa().repasos < robar as u32);
+        }
+        println!("robando {robar}: {saltadas} saltadas en 10 repartos y {peor:.0} ms el peor");
+    }
+}

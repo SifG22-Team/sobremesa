@@ -1,6 +1,7 @@
 //! El final y las chispas: lo que solo está para dar gusto.
 
-use crate::escena::{Escena, Sonido};
+use crate::cuadro::Caja;
+use crate::escena::Escena;
 
 /// Un punto de luz que se apaga.
 pub(crate) struct Chispa {
@@ -24,7 +25,6 @@ pub(crate) struct Pose {
     pub escala: f32,
     /// Cuanto más grande, más cerca.
     pub cerca: f32,
-    botes: u32,
 }
 
 const DURA: f32 = 16.0;
@@ -58,6 +58,47 @@ impl Escena {
         }
     }
 
+    /// Lo que salta al reventar una mina: ascuas en todas direcciones desde el centro de la casilla.
+    pub(crate) fn ascuas(&mut self, x: f32, y: f32, lado: f32, cuantas: usize) {
+        for _ in 0..cuantas {
+            let (a, b, c, d) = (self.suerte(), self.suerte(), self.suerte(), self.suerte());
+            let (s, k) = (a * std::f32::consts::TAU).sin_cos();
+            let rapido = (3.0 + b * 15.0) * lado;
+            self.chispas.push(Chispa {
+                x: x + k * lado * 0.2,
+                y: y + s * lado * 0.2,
+                vx: k * rapido,
+                vy: s * rapido - 2.0 * lado,
+                peso: 18.0,
+                lleva: 0.0,
+                dura: 0.35 + c * 0.55,
+                tam: (0.14 + d * 0.26) * lado,
+                color: [1.0, 0.30 + c * 0.42, 0.10 + d * 0.16],
+            });
+        }
+    }
+
+    /// El brillo que deja una pareja de fichas al irse.
+    pub(crate) fn destellos(&mut self, caja: Caja) {
+        let (x, y) = caja.centro();
+        for _ in 0..16 {
+            let (a, b, c, d) = (self.suerte(), self.suerte(), self.suerte(), self.suerte());
+            let (s, k) = (a * std::f32::consts::TAU).sin_cos();
+            let rapido = (1.2 + b * 4.2) * caja.w;
+            self.chispas.push(Chispa {
+                x: x + k * caja.w * 0.45,
+                y: y + s * caja.h * 0.45,
+                vx: k * rapido,
+                vy: s * rapido - caja.w,
+                peso: 9.0,
+                lleva: 0.0,
+                dura: 0.35 + c * 0.50,
+                tam: (0.07 + d * 0.12) * caja.w,
+                color: [1.0, 0.80 + c * 0.16, 0.44 + d * 0.36],
+            });
+        }
+    }
+
     pub(crate) fn mover_chispas(&mut self, dt: f32) -> bool {
         let u = self.u;
         for c in &mut self.chispas {
@@ -72,7 +113,7 @@ impl Escena {
     /// Reparte los turnos: salen primero los reyes, una base detrás de otra. Dura lo mismo con una baraja que con dos.
     pub(crate) fn preparar_fiesta(&mut self) {
         let mesa = self.partida.mesa();
-        let paso = 52.0 / self.fichas.len() as f32;
+        let paso = 52.0 / self.fichas.len().max(1) as f32;
         for (b, base) in mesa.bases.iter().enumerate() {
             for (k, c) in base.iter().enumerate() {
                 let f = &mut self.fichas[c.indice()];
@@ -85,16 +126,8 @@ impl Escena {
     pub(crate) fn sigue_la_fiesta(&mut self, dt: f32) -> bool {
         let Some(t) = self.fiesta else { return false };
         self.fiesta = Some(t + dt);
-        for i in 0..self.fichas.len() {
-            let (antes, luego) = (self.planea(i, t), self.planea(i, t + dt));
-            if luego > 0.0 {
-                let p = self.pose(i, luego);
-                if p.botes > self.pose(i, antes.max(0.0)).botes && p.x > -self.m.ancho * self.u && p.x < self.tam.0 {
-                    self.suena(Sonido::Bote, p.x);
-                    let suelo = p.y + (self.m.alto - 0.75 * self.m.ancho) * self.u;
-                    self.estallar(p.x, suelo, 3, 0.7);
-                }
-            }
+        if self.resumen.as_ref().is_some_and(|r| r.perdida) {
+            return t < 4.0;
         }
         // Polvo de oro que cae despacio del foco.
         if t < 9.0 {
@@ -117,42 +150,39 @@ impl Escena {
 
     /// Segundos que lleva una carta en la fiesta; negativo si aún no ha salido.
     pub(crate) fn planea(&self, i: usize, t: f32) -> f32 {
-        t - self.fichas[i].turno * if self.cual_fiesta == 0 { 0.105 } else { 0.048 }
+        t - self.fichas[i].turno * 0.048
     }
 
     pub(crate) fn pose(&self, i: usize, t: f32) -> Pose {
         if self.cual_fiesta == 0 {
-            self.bota(i, t)
+            self.cinta(i, t)
         } else {
             self.remolino(i, t)
         }
     }
 
-    /// Cae de su base, bota y se va.
-    fn bota(&self, i: usize, t: f32) -> Pose {
-        const G: f32 = 92.0;
-        let azar = |k: f32| ((i as f32 * 12.9898 + k * 78.233).sin() * 43758.547).fract().abs();
-        let suelo = (self.tam.1 - self.cima) / self.u - self.m.fila_1 - self.m.alto;
-        // Las bases están a la derecha, así que casi todas salen hacia la izquierda.
-        let vx = if azar(1.0) < 0.74 { -(13.0 + azar(2.0) * 30.0) } else { 12.0 + azar(2.0) * 14.0 };
-        let (mut y, mut vy, mut queda, mut botes) = (0.0, -(6.0 + azar(3.0) * 26.0), t, 0);
-        while botes < 12 {
-            let cae = (-vy + (vy * vy + 2.0 * G * (suelo - y)).max(0.0).sqrt()) / G;
-            if queda < cae {
-                break;
-            }
-            queda -= cae;
-            (y, vy, botes) = (suelo, -(vy + G * cae) * 0.76, botes + 1);
-        }
-        y = (y + vy * queda + 0.5 * G * queda * queda).min(suelo);
+    /// Salen en fila, una detrás de otra, y dibujan un ocho tumbado y se sueltan de él hacia fuera.
+    fn cinta(&self, i: usize, t: f32) -> Pose {
+        let turno = self.fichas[i].turno / 52.0;
+        let suave = |x: f32| x.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * x.clamp(0.0, 1.0));
+        let entra = suave(t / 1.5);
+        // Cuándo se suelta. Desde ahí sigue recta hacia donde iba, cada vez más deprisa.
+        let suelta = 8.5 + turno * 1.4;
+        let libre = (t - suelta).max(0.0);
+        let a = t.min(suelta) * 1.15 - turno * 3.2;
+        let u = self.u;
+        let (vx, vy) = (43.0 * 1.15 * a.cos(), 30.0 * 1.15 * (2.0 * a).cos());
+        let lejos = libre + 32.0 * libre * libre / vx.hypot(vy);
+        let centro = (self.tam.0 / 2.0 - self.m.ancho * u / 2.0, self.tam.1 * 0.47 - self.m.alto * u / 2.0);
+        let en = (centro.0 + (a.sin() * 43.0 + vx * lejos) * u, centro.1 + ((2.0 * a).sin() * 15.0 + vy * lejos) * u);
         let f = &self.fichas[i];
+        let mezcla = |a: f32, b: f32| a + (b - a) * entra;
         Pose {
-            x: f.a.0 + vx * t * self.u,
-            y: f.a.1 + y * self.u,
-            giro: vx * t * 0.0075,
-            escala: 1.0,
-            cerca: 0.0,
-            botes,
+            x: mezcla(f.a.0, en.0),
+            y: mezcla(f.a.1, en.1) + (entra * (1.0 - entra)) * 22.0 * u,
+            giro: entra * 0.46 * (2.0 * a).cos() + libre * 0.5,
+            escala: mezcla(1.0, 0.90 + 0.16 * a.cos()),
+            cerca: entra * a.cos(),
         }
     }
 
@@ -176,7 +206,6 @@ impl Escena {
             giro: entra * (c * 0.42 + t * 0.12),
             escala: mezcla(1.0, 0.80 + 0.26 * s),
             cerca: entra * s,
-            botes: 0,
         }
     }
 }

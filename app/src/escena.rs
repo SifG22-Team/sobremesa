@@ -1,24 +1,32 @@
 //! La partida en pantalla: dónde va cada carta, cómo se mueve y qué hace el ratón. No sabe nada de la tarjeta gráfica.
 
 use crate::ajustes::{Ajustes, Interruptor};
-use crate::arte::{Baraja, Letras, Mesa};
+use crate::aparte::{self, Aparte, DURA_EL_GUINO};
+use crate::arte::{Baraja, Fichas, Letras, Mesa};
 use crate::fiesta::Chispa;
-use crate::interfaz::{Capa, Panel};
-use crate::juego::{modo, Juego, Medidas};
+use crate::guia::{Guia, Guiado};
+use crate::inicio::{Inicio, Telon};
+use crate::interfaz::{reloj, Capa, Panel};
+use crate::juego::{modo, modo_de_minas, Juego, Medidas};
 use crate::marcas::{self, Marca, Marcas, Mes};
 use crate::marco::Boton;
 use crate::memoria::{claves, Carpeta};
+use crate::minas::Tablero;
+use crate::mundo3::Material;
 use crate::pistas::Pista;
 use crate::vigia::Pregunta;
 use nucleo::baraja::{Azar, Carta};
+use nucleo::damas;
+use nucleo::mahjong::Forma;
+use nucleo::minas::{Campo, Casilla, Nivel};
 use nucleo::partida::{Jugada, Partida, Puntos, Reglas, Sitio};
 use nucleo::salida::{buscar, con_salida, Empeno, Salida};
+use nucleo::tintero;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-/// Lo que ocupa la barra de abajo y lo más bajo que puede ser la mesa, en centésimas de su ancho.
-const PIE: f32 = 7.0;
-const ALTO_MESA: f32 = 68.0;
+/// Lo más baja que puede ser la mesa, con sus dos barras, en centésimas de su ancho.
+const ALTO_MESA: f32 = 66.0;
 /// La barra de arriba, en puntos sin escalar. En el Mac es más baja, para que sus tres botones queden a media altura.
 pub(crate) const CIMA: f32 = 40.0;
 const CIMA_DE_MAC: f32 = 30.0;
@@ -37,8 +45,11 @@ pub enum Orden {
     Cerrar,
     Menu(usize),
     Panel(Panel),
-    /// Pasar a otro juego. El que se deja espera como está.
+    /// Ir al menú de juegos.
+    Inicio,
+    /// Sentarse a jugar a uno. El que se deja espera como está.
     Juego(Juego),
+    Guia(Guiado),
     Nueva,
     Repetir,
     Dia(i32),
@@ -58,10 +69,35 @@ pub enum Orden {
     Robar(u8),
     Puntos(Puntos),
     Palos(u8),
+    Nivel(Nivel),
+    /// Cambiar el ancho, el alto o las minas del tablero a medida.
+    Medida(usize, i32),
+    /// Si en los juegos de bazas los rivales juegan todo lo bien que saben.
+    Rivales(bool),
+    /// Empezar una partida del Mahjong con esa torre.
+    Forma(Forma),
+    /// Lo bien que juega el ordenador en los de tablero, y 0 para jugar entre dos.
+    Rival(u8),
+    /// Si se juega con las claras.
+    Claras(bool),
+    Damas(damas::Reglas),
+    Material(Material),
+    /// Lo difícil que es el Tintero.
+    Tinta(tintero::Nivel),
+    /// Empezar una partida con lo elegido en el panel.
+    Empezar,
+    /// Uno de los botones de la mesa, en los juegos que llevan la suya.
+    Toca(u8),
+    /// Que el botón izquierdo ponga banderas, o que deje de hacerlo.
+    Bandera,
     Baraja(Baraja),
+    /// De qué son las fichas del Mahjong.
+    Fichas(Fichas),
     Mesa(Mesa),
     Interruptor(Interruptor),
+    /// La barra espaciadora: el mazo o, en el Buscaminas, las banderas.
     Mazo,
+    /// El botón derecho: subir todo lo que se pueda, marcar una mina, buscar la pareja de una ficha o pedir una pista.
     Todo,
     BorrarMarcas,
     Pantalla,
@@ -95,6 +131,20 @@ pub enum Sonido {
     Victoria,
     Pista,
     Clic,
+    /// Una baldosa que se va. Cuanto más lejos del clic, más aguda.
+    Vidrio(u8),
+    Bandera,
+    /// La mina que se ha pisado, y cada una de las que salen detrás.
+    Bum,
+    Estallido,
+    /// Una pieza de madera que se posa en el tablero.
+    Pieza,
+    /// Los dados, rodando.
+    Dados,
+    /// Una canica contra un muro o contra otra, de 0 a 10 de fuerte, y contra una raya de tinta.
+    Canica(u8),
+    Choque(u8),
+    Tinta,
 }
 
 /// Cómo se ve una carta ahora mismo, que no siempre es donde dicen las reglas.
@@ -161,6 +211,8 @@ struct Piloto {
 pub(crate) struct Resumen {
     pub titulo: &'static str,
     pub lineas: Vec<String>,
+    /// Se ha pisado una mina: no hay nada que celebrar.
+    pub perdida: bool,
 }
 
 pub struct Escena {
@@ -172,6 +224,17 @@ pub struct Escena {
     /// Una por carta, según su índice.
     pub(crate) fichas: Vec<Ficha>,
     pub(crate) m: Medidas,
+    /// El tablero, si se está jugando al Buscaminas. Entonces no hay cartas.
+    pub(crate) minas: Option<Tablero>,
+    /// Los juegos que llevan su propia mesa, como Corazones. Entonces tampoco hay columnas.
+    pub(crate) otro: Option<Box<dyn Aparte>>,
+    pub(crate) en_inicio: bool,
+    pub(crate) inicio: Inicio,
+    pub(crate) telon: Option<Telon>,
+    /// Si está puesta, la partida es la suya: ni se guarda ni cuenta.
+    pub(crate) guia: Option<Guia>,
+    /// Se acaba de abrir en el menú y aún no se ha mirado qué había a medias.
+    pub(crate) sin_cargar: bool,
     pub(crate) tam: (f32, f32),
     /// Puntos de pantalla por centésima de mesa.
     pub(crate) u: f32,
@@ -189,23 +252,23 @@ pub struct Escena {
     clic: Option<(f64, (f32, f32), Sitio)>,
     ahora: f64,
     reloj: f32,
-    empezada: bool,
+    pub(crate) empezada: bool,
     pub atendida: bool,
     /// Segundos desde la última jugada sin guardar.
-    sin_guardar: Option<f32>,
+    pub(crate) sin_guardar: Option<f32>,
 
     /// Lo que se sabe de cada mesa desde el reparto hasta ahora: si se puede ganar, y cómo.
     pub(crate) camino: Vec<Option<Salida>>,
     turno: u64,
-    pendiente: bool,
+    pub(crate) pendiente: bool,
     /// La mesa anterior que falta por mirar para saber hasta dónde hay que volver.
     atras: Option<usize>,
 
     pub(crate) aviso: Option<Aviso>,
-    por_confirmar: Option<Orden>,
+    pub(crate) por_confirmar: Option<Orden>,
     pub(crate) pista: Option<Pista>,
     /// Segundos sin tocar nada, y lo que queda del destello que anima a seguir.
-    quieto: f32,
+    pub(crate) quieto: f32,
     pub(crate) guino: f32,
     pub(crate) pistas: u32,
     /// Las jugadas que la acaban sola, cuando ya está todo a la vista.
@@ -213,8 +276,6 @@ pub struct Escena {
     ofrecida: bool,
     /// Ya se ha contado por qué no se puede coger una carta.
     explicado: bool,
-    /// Los juegos que tienen una partida esperando.
-    pub(crate) esperan: Vec<Juego>,
     piloto: Option<Piloto>,
     /// Se ha pedido que la acabe sola y aún se está mirando cómo.
     piloto_espera: bool,
@@ -238,6 +299,12 @@ pub struct Escena {
     pub(crate) foco: Option<usize>,
     pub(crate) mes: Mes,
     pub(crate) numero: String,
+    /// La medida que se está cambiando con las flechas: ancho, alto o minas.
+    pub(crate) medida: usize,
+    /// Las fichas de esta partida ya están apuntadas.
+    cobrada: bool,
+    /// Desde dónde se ha apretado el botón derecho para girar un tablero, y si ya se ha movido.
+    vuelta: Option<((f32, f32), bool)>,
 
     /// Si los botones de minimizar, maximizar y cerrar los pinta el juego.
     pub ventana_propia: bool,
@@ -254,15 +321,51 @@ pub struct Escena {
     pub con_paquete: bool,
 }
 
-fn acerca(actual: f32, meta: f32, ritmo: f32, dt: f32) -> f32 {
+/// Se acerca a la meta tanto más despacio cuanto más cerca está.
+/// La partida que se reparte al pedir esa: la primera que se pueda ganar. En Las Vegas casi ninguna sale entera y se
+/// juega por sacar fichas, así que vale cualquiera.
+fn reparto(desde: u64, reglas: Reglas) -> (u64, Option<Salida>) {
+    if matches!(reglas, Reglas::Solitario { puntos: Puntos::Vegas, .. }) {
+        return (desde, None);
+    }
+    let (numero, jugadas) = con_salida(desde, reglas);
+    (numero, Some(Salida::Si(jugadas)))
+}
+
+pub(crate) fn acerca(actual: f32, meta: f32, ritmo: f32, dt: f32) -> f32 {
     meta + (actual - meta) * (-ritmo * dt).exp()
 }
 
 impl Escena {
     /// Sigue la partida que se dejó a medias o, si no la hay, reparte la primera con salida desde `semilla`.
     pub fn new(ajustes: Ajustes, letras: Rc<Letras>, carpeta: Carpeta, semilla: u64) -> Self {
+        let mut escena = Escena::vacia(ajustes, letras, carpeta, semilla);
+        escena.sin_cargar = false;
+        if !escena.seguir() {
+            escena.repartir(semilla);
+        }
+        escena
+    }
+
+    /// Empieza en el menú de juegos, sin repartir nada todavía.
+    pub fn en_el_inicio(ajustes: Ajustes, letras: Rc<Letras>, carpeta: Carpeta, semilla: u64) -> Self {
+        let mut escena = Escena::vacia(ajustes, letras, carpeta, semilla);
+        escena.ir_al_inicio();
+        escena
+    }
+
+    fn vacia(ajustes: Ajustes, letras: Rc<Letras>, carpeta: Carpeta, semilla: u64) -> Self {
+        // Hasta que se elige un juego hay una partida cualquiera, que nadie ve ni se guarda.
+        let reglas = ajustes.reglas().unwrap_or(Reglas::CartaBlanca);
         let mut escena = Escena {
-            partida: Partida::new(0, ajustes.reglas()),
+            partida: Partida::new(0, reglas),
+            minas: None,
+            otro: None,
+            en_inicio: false,
+            inicio: Inicio::new(),
+            telon: None,
+            guia: None,
+            sin_cargar: true,
             m: ajustes.juego.medidas(),
             ajustes,
             marcas: Marcas::leer(&carpeta),
@@ -298,7 +401,6 @@ impl Escena {
             lista: None,
             ofrecida: false,
             explicado: false,
-            esperan: Vec::new(),
             piloto: None,
             piloto_espera: false,
             ayudada: false,
@@ -316,6 +418,9 @@ impl Escena {
             foco: None,
             mes: Mes::de(marcas::hoy()),
             numero: String::new(),
+            medida: 0,
+            cobrada: false,
+            vuelta: None,
             ventana_propia: false,
             sobre_boton: None,
             maximizada: false,
@@ -328,19 +433,69 @@ impl Escena {
         escena.hacer_fichas();
         escena.medir(1180.0, 840.0, 1.0);
         escena.luz = (escena.tam.0 * 0.30, escena.tam.1 * 0.08);
-        if !escena.seguir() {
-            escena.repartir(semilla);
-        }
-        if std::mem::take(&mut escena.ajustes.estrena) {
-            escena.guardar_ajustes();
-            let probar = Orden::Juego(Juego::Spider);
-            escena.avisar_con("Nuevo: ahora también puedes jugar al Spider".into(), "Probarlo", probar, 14.0);
-        }
         escena
     }
 
     pub(crate) fn juego(&self) -> Juego {
-        Juego::de(self.partida.reglas)
+        self.ajustes.juego
+    }
+
+    /// Si se juega con columnas de cartas: las de `partida`.
+    pub(crate) fn con_columnas(&self) -> bool {
+        self.minas.is_none() && self.otro.is_none()
+    }
+
+    /// El modo al que se está jugando, por su sitio en `MODOS`.
+    pub(crate) fn modo(&self) -> usize {
+        if let Some(o) = &self.otro {
+            return o.modo();
+        }
+        self.minas.as_ref().map_or_else(|| modo(self.partida.reglas), |t| modo_de_minas(t.campo.nivel))
+    }
+
+    /// Si la partida ya ha acabado, bien o mal.
+    pub(crate) fn acabada(&self) -> bool {
+        if let Some(o) = &self.otro {
+            return o.desenlace().is_some();
+        }
+        self.minas.as_ref().map_or_else(|| self.partida.ganada(), |t| t.campo.acabado())
+    }
+
+    /// Si la partida ha acabado pero aún se estaba viendo cómo, la apunta ya: irse en ese momento no la borra.
+    pub fn rematar(&mut self) {
+        let sin_partida = self.sin_cargar || self.en_inicio || self.guia.is_some();
+        if sin_partida || self.fiesta.is_some() || !self.empezada || !self.acabada() {
+            return;
+        }
+        if let Some(fin) = self.otro.as_ref().and_then(|o| o.desenlace()) {
+            self.acabar_otro(fin);
+        } else if self.minas.is_some() {
+            self.acabar_el_tablero();
+        } else {
+            self.ganar();
+        }
+    }
+
+    pub(crate) fn segundos(&self) -> u32 {
+        if let Some(o) = &self.otro {
+            return o.segundos();
+        }
+        self.minas.as_ref().map_or_else(|| self.partida.segundos(), |t| t.campo.segundos())
+    }
+
+    /// Las jugadas hechas o, en el Buscaminas, los clics.
+    pub(crate) fn jugadas(&self) -> usize {
+        if let Some(o) = &self.otro {
+            return o.jugadas();
+        }
+        self.minas.as_ref().map_or_else(|| self.partida.jugadas(), |t| t.campo.clics() as usize)
+    }
+
+    pub(crate) fn numero_de_partida(&self) -> u64 {
+        if let Some(o) = &self.otro {
+            return o.numero();
+        }
+        self.minas.as_ref().map_or(self.partida.numero, |t| t.campo.numero)
     }
 
     /// Lo que se sabe de la mesa de ahora.
@@ -350,13 +505,16 @@ impl Escena {
 
     /// Una ficha por carta, todavía sin sitio.
     fn hacer_fichas(&mut self) {
+        if !self.con_columnas() {
+            return self.fichas.clear();
+        }
         let mesa = self.partida.mesa();
         let columnas = mesa.columnas.iter().flat_map(|c| c.tapadas.iter().chain(&c.vistas));
         let cartas: Vec<Carta> = mesa
             .mazo
             .iter()
             .chain(&mesa.descarte)
-            .chain(mesa.bases.iter().flatten())
+            .chain(mesa.bases.iter().chain(&mesa.celdas).flatten())
             .chain(columnas)
             .copied()
             .collect();
@@ -367,10 +525,16 @@ impl Escena {
     }
 
     /// Pasa a otro juego: sigue su partida a medias o reparte una.
-    fn cambiar(&mut self, juego: Juego) {
+    pub(crate) fn cambiar(&mut self, juego: Juego) {
+        self.rematar();
         self.guardar();
-        self.ajustes.juego = juego;
+        (self.ajustes.juego, self.sin_cargar) = (juego, false);
         self.guardar_ajustes();
+        self.sentarse();
+    }
+
+    /// Sigue lo que hubiera a medias en el juego elegido o, si no hay nada, reparte.
+    pub(crate) fn sentarse(&mut self) {
         if !self.seguir() {
             self.empezada = false;
             let desde = self.otro_numero();
@@ -384,22 +548,77 @@ impl Escena {
 
     /// Reparte la primera partida con salida desde ese número.
     pub fn repartir(&mut self, desde: u64) {
-        let reglas = self.ajustes.reglas();
-        let (numero, jugadas) = con_salida(desde, reglas);
-        self.empezar(numero, reglas, Some(Salida::Si(jugadas)), None);
+        let Some(reglas) = self.ajustes.reglas() else {
+            return match self.juego() {
+                Juego::Buscaminas => self.sembrar(Campo::new(desde, self.ajustes.nivel), None),
+                _ => self.empezar_otro(desde, None),
+            };
+        };
+        let (numero, salida) = reparto(desde, reglas);
+        self.empezar(numero, reglas, salida, None);
+    }
+
+    /// La que se deja cuenta como perdida si estaba a medias.
+    pub(crate) fn abandonar(&mut self) {
+        self.rematar();
+        if self.a_medias() {
+            self.cobrar();
+        }
+        if self.a_medias() && self.cuenta() {
+            self.apuntar_derrota();
+        }
+        self.carpeta_borrar();
+    }
+
+    pub(crate) fn apuntar_derrota(&mut self) {
+        self.marcas.pierde(self.modo());
+        self.marcas.guardar(&self.carpeta);
+    }
+
+    pub(crate) fn apuntar_tablas(&mut self) {
+        self.marcas.empata(self.modo());
+        self.marcas.guardar(&self.carpeta);
+    }
+
+    /// Ya no hay nada que seguir en este juego.
+    pub(crate) fn carpeta_borrar(&mut self) {
+        self.carpeta.borrar(self.juego().archivo());
+        self.sin_guardar = None;
     }
 
     fn empezar(&mut self, numero: u64, reglas: Reglas, salida: Option<Salida>, dia: Option<i32>) {
-        if self.a_medias() {
-            self.marcas.pierde(modo(self.partida.reglas));
-            self.marcas.guardar(&self.carpeta);
-        }
-        self.partida = Partida::new(numero, reglas);
-        self.carpeta.borrar(self.juego().archivo());
+        self.abandonar();
+        self.poner_partida(Partida::new(numero, reglas), salida);
+        self.dia = dia;
+    }
+
+    pub(crate) fn poner_partida(&mut self, partida: Partida, salida: Option<Salida>) {
+        (self.partida, self.minas, self.otro) = (partida, None, None);
         self.pendiente = salida.is_none();
         self.camino = vec![salida];
-        (self.dia, self.sin_guardar) = (dia, None);
+        self.estrenar();
+    }
+
+    /// Empieza con ese tablero del Buscaminas.
+    fn sembrar(&mut self, campo: Campo, dia: Option<i32>) {
+        self.abandonar();
+        let con_bandera = self.minas.as_ref().is_some_and(|t| t.con_bandera);
+        let mut tablero = Tablero::new(campo);
+        tablero.con_bandera = con_bandera;
+        self.poner_tablero(tablero);
+        self.dia = dia;
+    }
+
+    pub(crate) fn poner_tablero(&mut self, tablero: Tablero) {
+        (self.minas, self.otro) = (Some(tablero), None);
+        (self.camino, self.pendiente) = (vec![None], false);
+        self.estrenar();
+    }
+
+    pub(crate) fn estrenar(&mut self) {
+        (self.dia, self.sin_guardar) = (None, None);
         (self.empezada, self.ayudada, self.pistas) = (false, false, 0);
+        self.cobrada = false;
         self.de_cero();
     }
 
@@ -418,7 +637,18 @@ impl Escena {
 
     /// Las cartas salen del mazo una detrás de otra hasta su sitio.
     pub fn entrada(&mut self) {
-        let mazo = self.sitio_mazo(self.partida.mesa().mazo.len().saturating_sub(1));
+        if self.minas.is_some() {
+            return self.entrada_del_tablero();
+        }
+        if self.otro.is_some() {
+            self.con_otro(|o, v, _| o.entrada(v));
+            return;
+        }
+        let mazo = match self.juego() {
+            // Aquí no hay mazo: vienen de fuera, como si las repartiera alguien desde el otro lado de la mesa.
+            Juego::CartaBlanca => ((self.tam.0 - self.ancho_carta()) / 2.0, self.cima - self.m.alto * 1.2 * self.u),
+            _ => self.sitio_mazo(self.partida.mesa().mazo.len().saturating_sub(1)),
+        };
         for f in &mut self.fichas {
             *f = Ficha { dibujo: f.dibujo, x: mazo.0, y: mazo.1, a: mazo, ..Ficha::default() };
         }
@@ -429,7 +659,7 @@ impl Escena {
             let f = &mut self.fichas[c.indice()];
             ((f.x, f.y), f.vuela) = (f.a, false);
         }
-        let puestas = mesa.bases.iter().flatten().chain(&mesa.descarte);
+        let puestas = mesa.bases.iter().chain(&mesa.celdas).flatten().chain(&mesa.descarte);
         let turnos: Vec<usize> = if self.partida.jugadas() == 0 {
             // Fila a fila, como se reparte.
             let de = |fila: usize, i: usize| mesa.columnas[i].tapadas.iter().chain(&mesa.columnas[i].vistas).nth(fila);
@@ -451,20 +681,37 @@ impl Escena {
         self.fichas.iter_mut().for_each(|f| f.orden_antes = f.orden);
     }
 
+    /// La partida que espera en ese juego, tal como está escrita.
+    pub(crate) fn leer_partida(&self, juego: Juego) -> Option<String> {
+        let texto = self.carpeta.leer(juego.archivo());
+        let escrita = claves(&texto).find(|(clave, _)| *clave == "partida").map(|(_, v)| v.to_owned());
+        escrita
+    }
+
     /// Recupera la partida guardada del juego elegido. Devuelve si la había.
     fn seguir(&mut self) -> bool {
-        let texto = self.carpeta.leer(self.ajustes.juego.archivo());
-        let de = |clave: &str| claves(&texto).find(|(c, _)| *c == clave).map(|(_, v)| v);
-        let Some(partida) = de("partida").and_then(Partida::leida) else { return false };
-        if partida.jugadas() == 0 || partida.ganada() || Juego::de(partida.reglas) != self.ajustes.juego {
-            return false;
+        let juego = self.ajustes.juego;
+        let Some(escrita) = self.leer_partida(juego) else { return false };
+        if self.ajustes.reglas().is_some() {
+            let sigue = |p: &Partida| p.jugadas() > 0 && !p.ganada() && Juego::de(p.reglas) == juego;
+            let Some(partida) = Partida::leida(&escrita).filter(sigue) else { return false };
+            (self.partida, self.minas, self.otro) = (partida, None, None);
+        } else if juego == Juego::Buscaminas {
+            let Some(campo) = Campo::leido(&escrita) else { return false };
+            (self.minas, self.otro) = (Some(Tablero::new(campo)), None);
+        } else {
+            let Some(otro) = aparte::leida(juego, &escrita) else { return false };
+            (self.minas, self.otro) = (None, Some(otro));
         }
-        self.partida = partida;
-        self.camino = vec![None; self.partida.jugadas() + 1];
-        (self.pendiente, self.empezada) = (true, true);
+        let texto = self.carpeta.leer(juego.archivo());
+        let de = |clave: &str| claves(&texto).find(|(c, _)| *c == clave).map(|(_, v)| v);
         self.dia = de("día").and_then(|d| d.parse().ok());
         self.pistas = de("pistas").and_then(|n| n.parse().ok()).unwrap_or(0);
         self.ayudada = de("ayudada") == Some("sí");
+        self.partida.sin_tiempo = de("sin reloj") == Some("sí");
+        let con_cartas = self.con_columnas();
+        self.camino = vec![None; if con_cartas { self.partida.jugadas() + 1 } else { 1 }];
+        (self.pendiente, self.empezada, self.sin_guardar) = (con_cartas, true, None);
         self.de_cero();
         self.lista = self.como_acabarla();
         self.avisar("Seguimos donde lo dejaste");
@@ -474,15 +721,26 @@ impl Escena {
     /// Apunta la partida para poder seguirla otro día.
     pub fn guardar(&mut self) {
         self.sin_guardar = None;
-        if !self.empezada || self.partida.ganada() {
+        if self.sin_cargar || self.guia.is_some() {
+            return;
+        }
+        if !self.empezada || self.acabada() {
             return self.carpeta.borrar(self.juego().archivo());
         }
-        let mut texto = format!("partida = {}\npistas = {}\n", self.partida.escrita(), self.pistas);
+        let escrita = match (&self.minas, &self.otro) {
+            (Some(t), _) => t.campo.escrito(),
+            (_, Some(o)) => o.escrita(),
+            _ => self.partida.escrita(),
+        };
+        let mut texto = format!("partida = {escrita}\npistas = {}\n", self.pistas);
         if let Some(dia) = self.dia {
             texto += &format!("día = {dia}\n");
         }
         if self.ayudada {
             texto += "ayudada = sí\n";
+        }
+        if self.sin_tiempo() {
+            texto += "sin reloj = sí\n";
         }
         self.carpeta.escribir(self.juego().archivo(), &texto);
     }
@@ -493,7 +751,7 @@ impl Escena {
 
     /// Una partida que se perdería al empezar otra.
     fn a_medias(&self) -> bool {
-        self.empezada && !self.partida.ganada() && !self.ayudada
+        self.empezada && !self.acabada() && !self.ayudada && self.guia.is_none()
     }
 
     /// Lo coloca todo de golpe, sin animación.
@@ -505,6 +763,10 @@ impl Escena {
             (f.suena, f.parada) = (None, None);
         }
         self.avance = self.meta_avance();
+        self.telon = None;
+        self.inicio.t = self.inicio.t.max(2.0);
+        self.asentar_tablero();
+        self.con_otro(|o, v, _| o.asentar(v));
     }
 
     pub fn medir(&mut self, w: f32, h: f32, escala: f32) {
@@ -514,6 +776,11 @@ impl Escena {
         self.origen = (w - 100.0 * self.u) / 2.0;
         self.recolocar();
         self.asentar();
+    }
+
+    /// Lo que ocupa lo de abajo: los mandos o la franja de la guía.
+    fn pie(&self) -> f32 {
+        (self.tam.1 - self.alto_de_mandos()) / self.u + 1.0
     }
 
     pub fn ancho_carta(&self) -> f32 {
@@ -539,6 +806,7 @@ impl Escena {
             Juego::Spider => {
                 (0..self.partida.mesa().mazo.len()).step_by(10).any(|i| self.dentro(p, self.sitio_mazo(i)))
             }
+            _ => false,
         }
     }
 
@@ -546,7 +814,12 @@ impl Escena {
         let arriba = self.cima + self.m.fila_1 * self.u;
         match sitio {
             Sitio::Descarte => (self.columna_x(1), arriba),
+            // En la Carta blanca, las casillas y las bases se separan un poco para no confundirlas.
+            Sitio::Base(i) if self.juego() == Juego::CartaBlanca => {
+                (self.columna_x(self.m.bases + i) + 1.4 * self.u, arriba)
+            }
             Sitio::Base(i) => (self.columna_x(self.m.bases + i), arriba),
+            Sitio::Celda(i) => (self.columna_x(i) - 1.4 * self.u, arriba),
             Sitio::Columna(i) => (self.columna_x(i), self.cima + self.m.fila_2 * self.u),
         }
     }
@@ -565,6 +838,9 @@ impl Escena {
 
     /// Manda cada carta a donde dicen las reglas.
     fn recolocar(&mut self) {
+        if self.fichas.is_empty() {
+            return;
+        }
         let mut destinos: Vec<(Carta, (f32, f32), bool)> = Vec::with_capacity(self.fichas.len());
         let (mesa, m) = (self.partida.mesa(), self.m);
         for (i, &c) in mesa.mazo.iter().enumerate() {
@@ -581,10 +857,13 @@ impl Escena {
                 destinos.push((c, self.sitio_hueco(Sitio::Base(b)), true));
             }
         }
+        for (i, &c) in mesa.celdas.iter().enumerate().flat_map(|(i, celda)| celda.iter().map(move |c| (i, c))) {
+            destinos.push((c, self.sitio_hueco(Sitio::Celda(i)), true));
+        }
         for (i, columna) in mesa.columnas.iter().enumerate() {
             // Si la columna no cabe, se aprietan primero las tapadas y luego las vistas.
             let (x, y) = self.sitio_hueco(Sitio::Columna(i));
-            let cabe = ((self.tam.1 - self.cima) / self.u - m.fila_2 - m.alto - PIE).max(1.0);
+            let cabe = ((self.tam.1 - self.cima) / self.u - m.fila_2 - m.alto - self.pie()).max(1.0);
             let (t, v) = (columna.tapadas.len() as f32, columna.vistas.len().saturating_sub(1) as f32);
             let tapada = if t * m.tapada + v * m.vista > cabe { m.tapada * 0.45 } else { m.tapada };
             let vista = if v > 0.0 { m.vista.min((cabe - t * tapada) / v) } else { m.vista };
@@ -605,6 +884,13 @@ impl Escena {
     }
 
     fn meta_avance(&self) -> f32 {
+        if let Some(t) = &self.minas {
+            let abiertas = (0..t.campo.len()).filter(|&i| t.campo.casilla(i) == Casilla::Abierta).count();
+            return abiertas as f32 / t.campo.len() as f32;
+        }
+        if let Some(o) = &self.otro {
+            return o.avance();
+        }
         self.partida.mesa().bases.iter().map(Vec::len).sum::<usize>() as f32 / self.fichas.len() as f32
     }
 
@@ -615,11 +901,18 @@ impl Escena {
             self.reloj += dt;
             while self.reloj >= 1.0 {
                 self.reloj -= 1.0;
-                self.partida.tic();
+                match (&mut self.minas, &mut self.otro) {
+                    (Some(t), _) => t.campo.tic(),
+                    (_, Some(o)) => o.tic(),
+                    _ => self.partida.tic(),
+                }
             }
+        }
+        if self.se_esta_jugando() && dt < 5.0 {
             self.quieto += dt;
             if self.quieto > 25.0 && self.ajustes.esta(Interruptor::Guinos) && self.arrastre.is_none() {
-                (self.quieto, self.guino) = (0.0, 1.5);
+                (self.quieto, self.guino) = (0.0, DURA_EL_GUINO);
+                self.guinar();
             }
         }
         if let Some(t) = &mut self.sin_guardar {
@@ -639,7 +932,7 @@ impl Escena {
         }
         if let Some(p) = &mut self.pista {
             p.t += dt;
-            if p.t > Pista::DURA {
+            if p.t > Pista::DURA && self.guia.is_none() {
                 self.pista = None;
             }
         }
@@ -664,11 +957,19 @@ impl Escena {
             }
             movido = true;
         }
-        let cartas = self.mover_fichas(dt);
+        movido |= self.mover_inicio(dt) | self.mover_guia(dt);
+        if self.de_paso() || self.en_inicio {
+            return movido || self.aviso.is_some();
+        }
+        let cartas = match (&self.minas, &self.otro) {
+            (Some(_), _) => self.mover_tablero(dt),
+            (_, Some(_)) => self.mover_otro(dt),
+            _ => self.mover_fichas(dt),
+        };
         movido |= self.mover_chispas(dt) | cartas;
         if self.fiesta.is_some() {
             movido |= self.sigue_la_fiesta(dt);
-        } else if self.partida.ganada() && !cartas {
+        } else if self.con_columnas() && self.partida.ganada() && !cartas {
             self.ganar();
             movido = true;
         }
@@ -683,7 +984,8 @@ impl Escena {
 
     /// Lo que se mueve sin que nadie lo toque: el autocompletado y las cartas que ya no hacen falta.
     fn jugar_sola(&mut self) {
-        if self.remate > 0.0 || self.arrastre.is_some() || self.capa_abierta || self.partida.ganada() {
+        let parada = self.remate > 0.0 || self.arrastre.is_some() || self.capa_abierta;
+        if parada || !self.con_columnas() || self.guia.is_some() || self.partida.ganada() {
             return;
         }
         if let Some(p) = &mut self.piloto {
@@ -719,7 +1021,7 @@ impl Escena {
     }
 
     /// Cuántas cartas hay ya en las bases.
-    fn puestas(&self) -> usize {
+    pub(crate) fn puestas(&self) -> usize {
         self.partida.mesa().bases.iter().map(Vec::len).sum()
     }
 
@@ -864,6 +1166,7 @@ impl Escena {
             Sitio::Descarte => &mesa.descarte,
             Sitio::Base(i) => &mesa.bases[i],
             Sitio::Columna(i) => &mesa.columnas[i].vistas,
+            Sitio::Celda(i) => &mesa.celdas[i],
         }
     }
 
@@ -876,13 +1179,48 @@ impl Escena {
         }
     }
 
+    /// En el Solitario se puede jugar sin reloj.
+    pub(crate) fn con_tiempo(&self) -> bool {
+        self.juego() != Juego::Solitario || self.ajustes.esta(Interruptor::Reloj)
+    }
+
+    /// Si en esta partida se ha jugado algún rato sin reloj, y su tiempo no dice nada.
+    pub(crate) fn sin_tiempo(&self) -> bool {
+        self.juego() == Juego::Solitario && self.partida.sin_tiempo
+    }
+
+    /// Las fichas de Las Vegas, con las de las partidas anteriores si se van juntando.
+    pub(crate) fn fichas_de_vegas(&self) -> i32 {
+        let esta = if self.cobrada { 0 } else { self.partida.puntos() };
+        esta + if self.ajustes.esta(Interruptor::Hucha) { self.ajustes.fichas_de_vegas } else { 0 }
+    }
+
+    pub(crate) fn de_vegas(&self) -> bool {
+        self.con_columnas() && matches!(self.partida.reglas, Reglas::Solitario { puntos: Puntos::Vegas, .. })
+    }
+
+    /// Apunta las fichas de la partida que se acaba o se deja.
+    fn cobrar(&mut self) {
+        if self.de_vegas() && self.ajustes.esta(Interruptor::Hucha) && !self.cobrada {
+            self.ajustes.fichas_de_vegas += self.partida.puntos();
+            self.cobrada = true;
+            self.guardar_ajustes();
+        }
+    }
+
+    fn se_esta_jugando(&self) -> bool {
+        let quieta = self.en_inicio || self.capa_abierta || self.guia.is_some();
+        self.empezada && self.atendida && !quieta && !self.acabada() && self.piloto.is_none()
+    }
+
     fn corre_el_reloj(&self) -> bool {
-        self.empezada && self.atendida && !self.partida.ganada() && !self.capa_abierta && self.piloto.is_none()
+        self.se_esta_jugando() && self.con_tiempo()
     }
 
     /// Si hace falta despertarse de vez en cuando aunque no se mueva nada.
     pub fn con_reloj(&self) -> bool {
-        self.corre_el_reloj() || self.sin_guardar.is_some()
+        let guinos = self.ajustes.esta(Interruptor::Guinos) && self.se_esta_jugando();
+        self.corre_el_reloj() || guinos || self.sin_guardar.is_some()
     }
 
     pub(crate) fn jugar(&mut self, jugada: Jugada) -> bool {
@@ -898,6 +1236,7 @@ impl Escena {
         }
         let caen = self.caerian(jugada);
         let hechas = self.puestas();
+        self.partida.sin_tiempo |= !self.con_tiempo();
         self.partida.jugar(jugada);
         self.empezada = true;
         self.turno += 1;
@@ -984,6 +1323,9 @@ impl Escena {
 
     /// Cuando ya está todo a la vista, ofrece acabarla sola o la acaba, según se haya elegido.
     fn mirar_si_se_acaba(&mut self) {
+        if self.guia.is_some() {
+            return;
+        }
         self.lista = self.como_acabarla();
         if self.lista.is_none() || self.piloto.is_some() {
             return;
@@ -991,13 +1333,25 @@ impl Escena {
         if self.ajustes.esta(Interruptor::Acabar) {
             self.completar();
         } else if !std::mem::replace(&mut self.ofrecida, true) {
-            self.avisar_con("Ya está todo a la vista. ¿La acabo?".into(), "Autocompletar", Orden::Completar, 9.0);
+            let texto = match self.juego() {
+                Juego::CartaBlanca => "Ya solo queda subirlas. ¿La acabo?",
+                _ => "Ya está todo a la vista. ¿La acabo?",
+            };
+            self.avisar_con(texto.into(), "Autocompletar", Orden::Completar, 9.0);
         }
     }
 
     fn como_acabarla(&self) -> Option<Vec<Jugada>> {
+        if !self.con_columnas() {
+            return None;
+        }
         let mesa = self.partida.mesa();
-        let a_la_vista = mesa.tapadas() == 0 && (self.juego() == Juego::Solitario || mesa.mazo.is_empty());
+        // En la Carta blanca todo está a la vista desde el principio: ahí solo vale cuando ya van subiendo.
+        let a_la_vista = match self.juego() {
+            Juego::Solitario => mesa.tapadas() == 0,
+            Juego::Spider => mesa.tapadas() == 0 && mesa.mazo.is_empty(),
+            _ => false,
+        };
         let sabida = || match self.salida() {
             Some(Salida::Si(j)) if a_la_vista && !j.is_empty() => Some(j.clone()),
             _ => None,
@@ -1039,7 +1393,7 @@ impl Escena {
         self.piloto.is_some()
     }
 
-    fn parar(&mut self) {
+    pub(crate) fn parar(&mut self) {
         if self.piloto.take().is_some() {
             self.partida.acabando = false;
             (self.aviso, self.remate) = (None, 0.0);
@@ -1049,7 +1403,8 @@ impl Escena {
 
     /// Lo que hay que preguntarle al vigía: la mesa de ahora o una de antes.
     pub fn pregunta(&mut self) -> Option<Pregunta> {
-        if self.piloto.is_some() || self.partida.ganada() {
+        let sin_cartas = !self.con_columnas() || self.en_inicio;
+        if sin_cartas || self.piloto.is_some() || self.guia.is_some() || self.partida.ganada() {
             return None;
         }
         let ahora = self.partida.jugadas();
@@ -1077,7 +1432,10 @@ impl Escena {
                 return self.resolver();
             }
         }
-        if self.salida() == Some(&Salida::No) {
+        // En Las Vegas casi ninguna sale entera: solo se dice si es que antes sí salía.
+        let salia = self.camino.iter().any(|s| matches!(s, Some(Salida::Si(_))));
+        // En el menú de juegos no hay a quién decírselo.
+        if !self.en_inicio && self.salida() == Some(&Salida::No) && (salia || !self.de_vegas()) {
             self.contar_que_no();
         }
     }
@@ -1099,6 +1457,8 @@ impl Escena {
         } else if let Some((n, hace)) = self.hasta_donde_volver() {
             let texto = format!("Desde aquí ya no se puede ganar; {hace} sí.");
             self.avisar_con(texto, "Volver ahí", Orden::Volver(n), 12.0);
+        } else if self.de_vegas() {
+            self.avisar("Entera no sale, pero cada carta que subas son cinco fichas");
         } else {
             self.avisar_con("Esta partida ya no tiene salida".into(), "Otra", Orden::Nueva, 8.0);
         }
@@ -1109,7 +1469,9 @@ impl Escena {
         if !self.a_medias() || self.por_confirmar.take() == Some(orden) {
             return true;
         }
-        self.avisar_con("La partida a medias contará como perdida".into(), "Empezar otra", orden, 6.0);
+        let texto =
+            if self.cuenta() { "La partida a medias contará como perdida" } else { "Esta partida no ha acabado" };
+        self.avisar_con(texto.into(), "Empezar otra", orden, 6.0);
         self.por_confirmar = Some(orden);
         false
     }
@@ -1119,6 +1481,59 @@ impl Escena {
             return;
         }
         use Orden as O;
+        // En el menú de juegos no hay partida, y en el Buscaminas no hay cartas.
+        let fuera = self.en_inicio
+            && !matches!(
+                orden,
+                O::Nada
+                    | O::Cerrar
+                    | O::Menu(_)
+                    | O::Panel(Panel::Acerca)
+                    | O::Juego(_)
+                    | O::Guia(Guiado::Empieza(_))
+                    | O::Interruptor(_)
+                    | O::Pantalla
+                    | O::Actualizar
+                    | O::BuscarNueva
+                    | O::Salir
+            );
+        let de_cartas = matches!(orden, O::Completar | O::Resolver | O::Robar(_) | O::Puntos(_) | O::Palos(_));
+        let de_volver = matches!(orden, O::Deshacer | O::Rehacer | O::Volver(_));
+        // Con la guía puesta solo se hace lo que va pidiendo.
+        let sin_guia = self.guia.is_some()
+            && !matches!(
+                orden,
+                O::Nada
+                    | O::Cerrar
+                    | O::Menu(_)
+                    | O::Panel(Panel::Ayuda | Panel::Acerca | Panel::Aspecto)
+                    | O::Inicio
+                    | O::Juego(_)
+                    | O::Guia(_)
+                    | O::Nueva
+                    | O::Repetir
+                    | O::Bandera
+                    | O::Toca(_)
+                    | O::Baraja(_)
+                    | O::Fichas(_)
+                    | O::Mesa(_)
+                    | O::Material(_)
+                    | O::Interruptor(_)
+                    | O::Mazo
+                    | O::Todo
+                    | O::Pantalla
+                    | O::Actualizar
+                    | O::BuscarNueva
+                    | O::Salir
+            );
+        if fuera
+            || sin_guia
+            || self.de_paso()
+            || de_cartas && !self.con_columnas()
+            || de_volver && self.vuelve().is_none()
+        {
+            return;
+        }
         if matches!(
             orden,
             O::Nueva
@@ -1150,10 +1565,6 @@ impl Escena {
                 if panel == Panel::Dias {
                     self.mes = Mes::de(marcas::hoy());
                 }
-                if panel == Panel::Juegos {
-                    let espera = |j: &Juego| !self.carpeta.leer(j.archivo()).is_empty();
-                    self.esperan = Juego::TODOS.into_iter().filter(espera).collect();
-                }
                 self.numero.clear();
                 self.abrir(Capa::Panel(panel));
             }
@@ -1163,12 +1574,15 @@ impl Escena {
                     self.mes = otro;
                 }
             }
-            O::Juego(juego) => {
-                self.cerrar();
-                if juego != self.juego() {
-                    self.cambiar(juego);
-                }
-            }
+            O::Inicio => self.ir_al_inicio(),
+            O::Juego(juego) => self.entrar(juego),
+            O::Guia(que) => self.guiar(que),
+            O::Nueva if self.guia.is_some() => self.guiar(Guiado::Sale),
+            O::Repetir if self.guia.is_some() => self.guiar(Guiado::Empieza(self.juego())),
+            // En el Mahjong se elige antes la torre.
+            O::Nueva if self.juego() == Juego::Mahjong => self.abrir(Capa::Panel(Panel::Torres)),
+            // Y en los de tablero, contra quién.
+            O::Nueva if self.juego().en_tres() => self.abrir(Capa::Panel(Panel::Rival)),
             O::Nueva => {
                 if self.seguro(orden) {
                     self.cerrar();
@@ -1179,11 +1593,22 @@ impl Escena {
             O::Repetir => {
                 if self.seguro(orden) {
                     self.cerrar();
-                    let (numero, dia) = (self.partida.numero, self.dia);
+                    let dia = self.dia;
+                    if let Some(t) = &self.minas {
+                        // Con el mismo primer clic, que es lo que decide dónde van las minas.
+                        let (numero, nivel) = (t.campo.numero, t.campo.nivel);
+                        let otra_vez = |inicio| Campo::abierto_en(numero, nivel, inicio).0;
+                        let campo = t.campo.inicio().map_or_else(|| Campo::new(numero, nivel), otra_vez);
+                        return self.sembrar(campo, dia);
+                    }
+                    if let Some(o) = &self.otro {
+                        return self.empezar_otro(o.numero(), dia);
+                    }
+                    let numero = self.partida.numero;
                     // En el Spider, con otros palos ya no serían las mismas cartas.
-                    let reglas = match self.partida.reglas {
-                        Reglas::Solitario { .. } => self.ajustes.reglas(),
-                        spider => spider,
+                    let reglas = match (self.partida.reglas, self.ajustes.reglas()) {
+                        (Reglas::Solitario { .. }, Some(elegidas)) => elegidas,
+                        (reglas, _) => reglas,
                     };
                     let salida = self.camino[0].take().filter(|_| reglas == self.partida.reglas);
                     self.empezar(numero, reglas, salida, dia);
@@ -1192,16 +1617,21 @@ impl Escena {
             O::Dia(dia) => {
                 if dia <= marcas::hoy() && self.seguro(orden) {
                     self.cerrar();
-                    let reglas = self.ajustes.reglas();
-                    let (numero, jugadas) = con_salida(marcas::numero_del_dia(dia), reglas);
-                    self.empezar(numero, reglas, Some(Salida::Si(jugadas)), Some(dia));
+                    let numero = marcas::numero_del_dia(dia);
+                    let Some(reglas) = self.ajustes.reglas() else {
+                        return self.la_numero(numero, Some(dia));
+                    };
+                    let (numero, salida) = reparto(numero, reglas);
+                    self.empezar(numero, reglas, salida, Some(dia));
                 }
             }
             O::Numero => {
                 let Ok(numero) = self.numero.parse() else { return };
                 if self.seguro(orden) {
                     self.cerrar();
-                    let reglas = self.ajustes.reglas();
+                    let Some(reglas) = self.ajustes.reglas() else {
+                        return self.la_numero(numero, None);
+                    };
                     let salida = buscar(Partida::new(numero, reglas).mesa(), reglas, Empeno::Poco, &|| true);
                     // Si no sale a la primera, que siga mirando el vigía.
                     self.empezar(numero, reglas, Some(salida).filter(|s| *s != Salida::Dudosa), None);
@@ -1209,13 +1639,22 @@ impl Escena {
             }
             O::Deshacer => self.volver(1),
             O::Volver(n) => self.volver(n),
+            O::Rehacer if self.otro.is_some() => {
+                self.con_otro(|o, v, efectos| o.rehacer(v, efectos));
+            }
             O::Rehacer => {
                 if let Some(jugada) = self.partida.rehacer() {
                     self.jugar(jugada);
                     self.sube_quieto = true;
                 }
             }
+            O::Pista if self.minas.is_some() => self.pista_de_minas(),
+            O::Pista if self.otro.is_some() => self.pista_de_otro(),
             O::Pista => self.dar_pista(),
+            O::Hazla if self.minas.is_some() => self.hacer_la_pista_de_minas(),
+            O::Hazla if self.otro.is_some() => {
+                self.con_otro(|o, v, efectos| o.hazla(v, efectos));
+            }
             O::Hazla => {
                 if let Some(p) = self.pista.take() {
                     self.jugar(p.jugada);
@@ -1258,17 +1697,120 @@ impl Escena {
                 self.ajustes.palos = palos;
                 self.reglas_nuevas();
             }
+            O::Medida(cual, cuanto) => {
+                let (ancho, alto, minas) = self.ajustes.propio.medidas();
+                let mut medidas = [ancho as i32, alto as i32, minas as i32];
+                medidas[cual] += cuanto;
+                self.medida = cual;
+                self.ajustes.propio = Nivel::a_medida(medidas[0], medidas[1], medidas[2]);
+            }
+            // Desde el panel se empieza ya con él.
+            O::Nivel(nivel)
+                if self.por_confirmar == Some(orden)
+                    || self.capa_abierta && self.capa == Some(Capa::Panel(Panel::Medidas)) =>
+            {
+                if self.seguro(orden) {
+                    self.ajustes.nivel = nivel;
+                    self.guardar_ajustes();
+                    self.cerrar();
+                    let desde = self.otro_numero();
+                    self.repartir(desde);
+                } else {
+                    self.cerrar();
+                }
+            }
+            O::Nivel(nivel) => {
+                self.ajustes.nivel = nivel;
+                self.reglas_nuevas();
+            }
+            O::Tinta(nivel) => {
+                self.ajustes.tinta = nivel;
+                self.reglas_nuevas();
+            }
+            O::Forma(forma) => {
+                if self.seguro(orden) {
+                    self.ajustes.forma = forma;
+                    self.guardar_ajustes();
+                    self.cerrar();
+                    let desde = self.otro_numero();
+                    self.repartir(desde);
+                } else {
+                    // Para que se vea lo que pregunta.
+                    self.cerrar();
+                }
+            }
+            O::Rivales(listos) => {
+                self.ajustes.listos = listos;
+                self.reglas_nuevas();
+            }
+            O::Rival(nivel) => {
+                self.ajustes.poner_rival(nivel);
+                self.reglas_nuevas();
+            }
+            O::Claras(si) => {
+                self.ajustes.poner_claras(si);
+                self.reglas_nuevas();
+            }
+            O::Damas(reglas) => {
+                self.ajustes.damas = reglas;
+                self.reglas_nuevas();
+            }
+            O::Material(material) => {
+                self.ajustes.material = material;
+                self.guardar_ajustes();
+            }
+            O::Empezar => {
+                let seguro = self.seguro(orden);
+                self.cerrar();
+                if seguro {
+                    let desde = self.otro_numero();
+                    self.repartir(desde);
+                }
+            }
+            O::Toca(boton) => {
+                self.con_otro(|o, v, efectos| o.toca(boton, v, efectos));
+            }
+            O::Bandera => {
+                if let Some(t) = &mut self.minas {
+                    t.con_bandera ^= true;
+                    let texto = if t.con_bandera {
+                        "Ahora el botón izquierdo pone banderas"
+                    } else {
+                        "El botón izquierdo vuelve a abrir casillas"
+                    };
+                    self.avisar(texto);
+                }
+            }
             O::Baraja(baraja) => {
                 self.ajustes.baraja = baraja;
                 self.guardar_ajustes();
             }
+            O::Fichas(fichas) => {
+                self.ajustes.fichas = fichas;
+                self.guardar_ajustes();
+            }
             O::Mesa(mesa) => {
-                self.ajustes.mesa = mesa;
+                self.ajustes.mesas[self.juego() as usize] = mesa;
                 self.guardar_ajustes();
             }
             O::Interruptor(i) => {
                 self.ajustes.cambiar(i);
+                match i {
+                    // También la pone de frente si se había girado.
+                    Interruptor::Arriba => {
+                        self.con_otro(|o, _, _| o.gira(None));
+                    }
+                    Interruptor::Hucha => self.ajustes.fichas_de_vegas = 0,
+                    _ => {}
+                }
                 self.guardar_ajustes();
+            }
+            O::Mazo if self.minas.is_some() => self.orden(O::Bandera),
+            O::Mazo if self.otro.is_some() => {
+                self.con_otro(|o, v, efectos| o.sigue(v, efectos));
+            }
+            O::Mazo if self.guia.is_some() => {
+                self.intentar(Jugada::Robar);
             }
             O::Mazo => {
                 if !self.jugar(Jugada::Robar) && self.juego() == Juego::Spider && !self.partida.ganada() {
@@ -1277,6 +1819,13 @@ impl Escena {
                     } else {
                         "Antes de repartir, pon una carta en cada columna vacía"
                     });
+                }
+            }
+            O::Todo if self.minas.is_some() => self.boton_derecho(),
+            O::Todo if self.guia.is_some() => {}
+            O::Todo if self.otro.is_some() => {
+                if self.con_otro(|o, v, efectos| o.derecho(v, efectos)) == Some(true) {
+                    self.pista_de_otro();
                 }
             }
             O::Todo => {
@@ -1291,7 +1840,7 @@ impl Escena {
                     self.marcas.guardar(&self.carpeta);
                     self.avisar("Marcas a cero");
                 } else {
-                    let texto = format!("Se borrarán todas tus marcas del {}", self.juego().nombre());
+                    let texto = format!("Se borrarán todas tus marcas {}", self.juego().del());
                     self.avisar_con(texto, "Borrar", orden, 6.0);
                     self.por_confirmar = Some(orden);
                 }
@@ -1314,24 +1863,50 @@ impl Escena {
         }
     }
 
+    /// Esa partida, en los juegos sin columnas.
+    fn la_numero(&mut self, numero: u64, dia: Option<i32>) {
+        match self.juego() {
+            Juego::Buscaminas => {
+                // El del día es el mismo para todos, así que no puede ser a medida.
+                let a_medida = self.ajustes.nivel.puesto().is_none();
+                let nivel = if dia.is_some() && a_medida { Nivel::Intermedio } else { self.ajustes.nivel };
+                self.sembrar(Campo::abierto(numero, nivel).0, dia)
+            }
+            _ => self.empezar_otro(numero, dia),
+        }
+    }
+
     /// Las reglas nuevas valen para la próxima partida; si esta no se ha tocado, se reparte otra vez.
     fn reglas_nuevas(&mut self) {
         self.guardar_ajustes();
-        if self.empezada && !self.partida.ganada() {
+        if self.capa_abierta && self.capa == Some(Capa::Panel(Panel::Rival)) {
+            // Se está eligiendo: nada cambia hasta que se empieza.
+            return;
+        }
+        let otras = match (&self.minas, &self.otro) {
+            (Some(t), _) => t.campo.nivel != self.ajustes.nivel,
+            (_, Some(o)) => !aparte::es_la_elegida(o.as_ref(), &self.ajustes),
+            _ => Some(self.partida.reglas) != self.ajustes.reglas(),
+        };
+        if self.empezada && !self.acabada() {
             self.avisar("Valdrá a partir de la próxima partida");
-        } else if self.fiesta.is_none() && self.partida.reglas != self.ajustes.reglas() {
+        } else if self.fiesta.is_none() && otras {
             match self.dia {
                 Some(dia) => self.orden(Orden::Dia(dia)),
-                None => self.repartir(self.partida.numero),
+                None => self.repartir(self.numero_de_partida()),
             }
         }
     }
 
-    fn abrir(&mut self, capa: Capa) {
+    pub(crate) fn abrir(&mut self, capa: Capa) {
         // Pasar de un menú a otro no repite la entrada.
         let entre_menus = self.capa_abierta && matches!((self.capa, capa), (Some(Capa::Menu(_)), Capa::Menu(_)));
         if !entre_menus {
             self.apertura = 0.0;
+        }
+        if capa == Capa::Panel(Panel::Torres) {
+            // Ocupa toda la ventana: lo que se estaba diciendo de la mesa ya no viene a cuento.
+            self.aviso = None;
         }
         (self.capa, self.capa_abierta, self.foco) = (Some(capa), true, None);
     }
@@ -1341,6 +1916,10 @@ impl Escena {
     }
 
     fn volver(&mut self, n: usize) {
+        if self.otro.is_some() {
+            self.con_otro(|o, v, efectos| o.deshacer(n, v, efectos));
+            return;
+        }
         let mut hechas = 0;
         while hechas < n && self.partida.deshacer() {
             hechas += 1;
@@ -1381,11 +1960,17 @@ impl Escena {
     }
 
     pub fn avisar(&mut self, texto: &str) {
+        if self.guia.is_some() {
+            return self.reparar(format!("{texto}."));
+        }
         self.por_confirmar = None;
         self.aviso = Some(Aviso { texto: texto.to_owned(), boton: None, queda: 3.2, lleva: 0.0 });
     }
 
     pub(crate) fn avisar_con(&mut self, texto: String, boton: &'static str, orden: Orden, dura: f32) {
+        if self.guia.is_some() && orden != Orden::Actualizar {
+            return;
+        }
         self.por_confirmar = None;
         self.aviso = Some(Aviso { texto, boton: Some((boton, orden)), queda: dura, lleva: 0.0 });
     }
@@ -1399,20 +1984,27 @@ impl Escena {
         self.cual_fiesta = self.azar.hasta(2) as u8;
         self.piloto = None;
         self.preparar_fiesta();
-        self.carpeta.borrar(self.juego().archivo());
-        self.sin_guardar = None;
         self.suena(Sonido::Victoria, self.tam.0 / 2.0);
+        if self.guia.is_some() {
+            return self.acabar_la_guia();
+        }
+        self.carpeta_borrar();
         if self.ayudada {
             let lineas = vec!["La he acabado yo: no cuenta en tus marcas".to_owned()];
-            self.resumen = Some(Resumen { titulo: "Resuelta", lineas });
+            self.resumen = Some(Resumen { titulo: "Resuelta", lineas, perdida: false });
             return;
         }
-        let (juego, modo) = (self.juego(), modo(self.partida.reglas));
-        let sin_puntos =
-            matches!(self.partida.reglas, Reglas::Solitario { puntos: Puntos::Vegas | Puntos::Ninguno, .. });
-        let puntos = (!sin_puntos).then_some(self.partida.puntos().max(0) as u32);
-        let mejoras = self.marcas.gana(modo, self.partida.segundos(), puntos, self.partida.jugadas() as u32);
-        let mut lineas: Vec<String> = mejoras.into_iter().map(str::to_owned).collect();
+        let puntos = self.partida.con_puntos().then_some(self.partida.puntos().max(0) as u32);
+        self.cobrar();
+        self.apuntar_victoria("Partida ganada", puntos, Vec::new());
+    }
+
+    /// `lineas` es lo que ya haya que contar; detrás va lo que se ha mejorado.
+    pub(crate) fn apuntar_victoria(&mut self, titulo: &'static str, puntos: Option<u32>, mut lineas: Vec<String>) {
+        let (juego, modo) = (self.juego(), self.modo());
+        let segundos = if self.sin_tiempo() { 0 } else { self.segundos() };
+        let mejoras = self.marcas.gana(modo, segundos, puntos, self.jugadas() as u32);
+        lineas.extend(mejoras.into_iter().map(str::to_owned));
         if let Some(dia) = self.dia {
             self.marcas.dias[juego as usize].insert(dia);
             let seguidos = self.marcas.dias_seguidos(juego, marcas::hoy());
@@ -1430,7 +2022,44 @@ impl Escena {
         }
         lineas.truncate(3);
         self.marcas.guardar(&self.carpeta);
-        self.resumen = Some(Resumen { titulo: "Partida ganada", lineas });
+        self.resumen = Some(Resumen { titulo, lineas, perdida: false });
+    }
+
+    pub(crate) fn acabar_la_guia(&mut self) {
+        let lineas = vec![format!("Ya sabes jugar {}", self.juego().al())];
+        self.resumen = Some(Resumen { titulo: "¡Conseguido!", lineas, perdida: false });
+    }
+
+    /// El tablero ya está quieto, limpio o con las minas a la vista.
+    pub(crate) fn acabar_el_tablero(&mut self) {
+        let Some(t) = &self.minas else { return };
+        let (ganado, nivel) = (t.campo.ganado(), t.campo.nivel);
+        let es = |i: &usize| t.campo.casilla(*i) != Casilla::Abierta && !t.campo.mina(*i);
+        let quedaban = (0..t.campo.len()).filter(es).count();
+        self.fiesta = Some(0.0);
+        if self.guia.is_some() {
+            self.suena(Sonido::Victoria, self.tam.0 / 2.0);
+            return self.acabar_la_guia();
+        }
+        self.carpeta_borrar();
+        if ganado {
+            self.suena(Sonido::Victoria, self.tam.0 / 2.0);
+            if self.cuenta() {
+                return self.apuntar_victoria("Campo limpio", None, Vec::new());
+            }
+            let (ancho, alto, minas) = nivel.medidas();
+            let lineas = vec![format!("{ancho} × {alto} con {minas} minas, en {}", reloj(self.segundos()))];
+            self.resumen = Some(Resumen { titulo: "Campo limpio", lineas, perdida: false });
+            return;
+        }
+        if self.cuenta() {
+            self.apuntar_derrota();
+        }
+        let lineas = vec![match quedaban {
+            1 => "Solo te quedaba una casilla".to_owned(),
+            n => format!("Te quedaban {n} casillas por abrir"),
+        }];
+        self.resumen = Some(Resumen { titulo: "Era una mina", lineas, perdida: true });
     }
 
     fn dentro(&self, p: (f32, f32), en: (f32, f32)) -> bool {
@@ -1471,7 +2100,7 @@ impl Escena {
             .map(|(jugada, _)| jugada)
     }
 
-    /// El mejor sitio para unas cartas al hacerles clic.
+    /// El mejor sitio para unas cartas al hacerles clic: su base, lo que lleva a ganar, sobre otra o un hueco.
     fn mejor_sitio(&self, de: Sitio, cuantas: usize) -> Option<Jugada> {
         if matches!(de, Sitio::Base(_)) {
             return None;
@@ -1495,7 +2124,12 @@ impl Escena {
             sitios.sort_by_key(|&i| std::cmp::Reverse(self.seguiria(de, cuantas, i)));
             sitios.first().map(|&i| Jugada::Mover { de, a: Sitio::Columna(i), cuantas })
         };
-        base.or(sabida).or_else(|| columna(true)).or_else(|| columna(false))
+        // En la Carta blanca, una carta suelta va antes a una casilla que a una columna vacía.
+        let celda = || {
+            let libres = (0..mesa.celdas.len()).filter(|_| !matches!(de, Sitio::Celda(_)));
+            { libres }.map(|i| Jugada::Mover { de, a: Sitio::Celda(i), cuantas }).find(|j| self.partida.vale(*j))
+        };
+        base.or(sabida).or_else(|| columna(true)).or_else(celda).or_else(|| columna(false))
     }
 
     /// Cuántas cartas seguidas del mismo palo habría en la columna `a` al dejar ahí esas. Solo cuenta en el Spider.
@@ -1518,6 +2152,15 @@ impl Escena {
                 self.abrir(Capa::Menu(i));
             }
         }
+        if let Some((desde, movido)) = &mut self.vuelta {
+            let va = (x - desde.0, y - desde.1);
+            *movido |= va.0.abs() + va.1.abs() > 6.0 * self.escala;
+            if *movido {
+                *desde = (x, y);
+                let alto = self.tam.1;
+                self.con_otro(|o, _, _| o.gira(Some((va.0 / alto, va.1 / alto))));
+            }
+        }
         let Some(a) = &mut self.arrastre else { return };
         if !a.movido && (x - a.desde.0).abs() + (y - a.desde.1).abs() > 5.0 * self.escala {
             a.movido = true;
@@ -1532,6 +2175,25 @@ impl Escena {
         }
     }
 
+    /// El botón derecho. En los de tablero, arrastrando se gira la vista: hasta que se suelta no se sabe qué se quería.
+    pub fn aprieta_derecho(&mut self) {
+        // Con un menú o un panel delante no se juega a lo que hay detrás.
+        if self.capa_abierta {
+            return;
+        }
+        if self.juego().en_tres() && !self.en_inicio && self.fiesta.is_none() {
+            self.vuelta = Some((self.raton, false));
+        } else {
+            self.orden(Orden::Todo);
+        }
+    }
+
+    pub fn suelta_derecho(&mut self) {
+        if let Some((_, false)) = self.vuelta.take() {
+            self.orden(Orden::Todo);
+        }
+    }
+
     pub fn aprieta(&mut self) {
         let p = self.raton;
         self.quieto = 0.0;
@@ -1541,10 +2203,24 @@ impl Escena {
             }
             return self.pulsar(orden);
         }
+        // En el menú de juegos, detrás sigue la partida que se dejó: los clics no son para ella.
+        if self.en_inicio {
+            return;
+        }
         if self.piloto.is_some() {
             return self.parar();
         }
         if self.fiesta.is_some() {
+            return;
+        }
+        if self.guia_en_pausa() {
+            return self.llamar_la_atencion();
+        }
+        if self.minas.is_some() {
+            return self.aprieta_casilla();
+        }
+        if self.otro.is_some() {
+            self.con_otro(|o, v, _| o.aprieta(v));
             return;
         }
         if self.en_mazo(p) {
@@ -1554,7 +2230,10 @@ impl Escena {
             if let Some((Sitio::Columna(_), cartas)) = self.senalada(p) {
                 self.decir_que_no(&cartas);
                 if !std::mem::replace(&mut self.explicado, true) {
-                    self.avisar("Solo se mueven juntas las cartas seguidas y del mismo palo");
+                    self.avisar(match self.juego() {
+                        Juego::Spider => "Solo se mueven juntas las cartas seguidas y del mismo palo",
+                        _ => "Solo se mueven juntas las cartas seguidas y de colores alternos",
+                    });
                 }
             }
             return;
@@ -1568,7 +2247,7 @@ impl Escena {
             }
         } else if reciente.is_some_and(|(_, _, sitio)| sitio == de) && cartas.len() == 1 {
             if let Some(jugada) = self.partida.a_base(de) {
-                self.jugar(jugada);
+                self.intentar(jugada);
                 return;
             }
         }
@@ -1578,6 +2257,8 @@ impl Escena {
     }
 
     pub fn suelta(&mut self) {
+        self.suelta_casilla();
+        self.con_otro(|o, v, efectos| o.suelta(v, efectos));
         let caida = self.caida();
         let Some(a) = self.arrastre.take() else { return };
         // Lo que vuelve a su sitio va por encima de lo demás hasta llegar.
@@ -1585,9 +2266,13 @@ impl Escena {
             self.fichas[c.indice()].vuela |= a.movido;
         }
         if let Some(jugada) = caida {
-            self.jugar(jugada);
+            self.intentar(jugada);
         } else if a.movido {
             self.fichas[a.cartas[0].indice()].suena = Some(Sonido::Fallo);
+            self.contar_lo_que_cabe(&a);
+            self.mal_puesta(a.cartas[0], (self.raton.0 - a.agarre.0, self.raton.1 - a.agarre.1));
+        } else if self.guia.is_some() {
+            self.clic_guiado(a.de, &a.cartas);
         } else if self.ajustes.esta(Interruptor::Clic) {
             match self.mejor_sitio(a.de, a.cartas.len()) {
                 Some(jugada) => {
@@ -1598,19 +2283,58 @@ impl Escena {
         }
     }
 
-    fn decir_que_no(&mut self, cartas: &[Carta]) {
+    /// Si en la Carta blanca se ha querido poner una tira demasiado larga, dice cuántas caben.
+    fn contar_lo_que_cabe(&mut self, a: &Arrastre) {
+        let (x, y) = (self.raton.0 - a.agarre.0, self.raton.1 - a.agarre.1);
+        let cerca = |i: &usize| {
+            let en = self.sitio_libre(Sitio::Columna(*i));
+            (x - en.0).abs() < self.m.paso * 0.5 * self.u && (y - en.1).abs() < self.m.alto * self.u
+        };
+        let encaja = |i: &usize| self.pila(Sitio::Columna(*i)).last().is_none_or(|c| a.cartas[0].apoya_en(*c));
+        let Some(i) = (0..self.m.columnas).filter(cerca).find(encaja) else { return };
+        let caben = self.partida.de_una_vez(i);
+        if self.juego() == Juego::CartaBlanca && a.cartas.len() > caben {
+            let texto = format!("Con los huecos que hay, ahí solo caben {caben} de una vez");
+            self.avisar(&if caben == 1 { "Sin huecos libres solo se mueve una carta cada vez".into() } else { texto });
+        }
+    }
+
+    pub(crate) fn decir_que_no(&mut self, cartas: &[Carta]) {
         cartas.iter().for_each(|c| self.fichas[c.indice()].tiembla = 0.32);
         self.suena(Sonido::Fallo, self.raton.0);
     }
 
     pub fn cancela(&mut self) {
-        self.arrastre = None;
+        (self.arrastre, self.vuelta) = (None, None);
+        self.suelta_la_casilla_apretada();
+        self.con_otro(|o, _, _| o.cancela());
+    }
+
+    /// La primera vez que se enseña la ventana: el menú o las cartas, llegando a su sitio.
+    pub fn aparecer(&mut self) {
+        self.inicio.t = 0.0;
+        if !self.en_inicio {
+            self.entrada();
+        }
+    }
+
+    /// Si se está jugando al Buscaminas, donde algunas teclas hacen otra cosa.
+    pub fn con_tablero(&self) -> bool {
+        self.minas.is_some() && !self.en_inicio
+    }
+
+    /// Si se ha ido a otra ventana a medio clic, ahí no debe pasar nada.
+    pub fn sin_arrastrar(&self) -> bool {
+        !self.con_columnas()
     }
 
     /// Si el ratón está sobre algo que se puede pulsar.
     pub fn mano(&self) -> bool {
         match self.orden_en(self.raton) {
             Some(orden) => !matches!(orden, Orden::Nada | Orden::Cerrar),
+            None if self.en_inicio => false,
+            None if self.minas.is_some() => self.casilla_viva(self.raton),
+            None if self.otro.is_some() => self.otro.as_ref().is_some_and(|o| o.viva(&self.ventana())),
             None => {
                 self.fiesta.is_none()
                     && (self.en_mazo(self.raton) && self.partida.vale(Jugada::Robar)
@@ -1624,15 +2348,68 @@ impl Escena {
         self.jugar(jugada)
     }
 
+    /// Una casilla sin ratón, para las fotos: abrirla o ponerle una bandera.
+    pub fn toca_casilla(&mut self, i: usize, bandera: bool) {
+        if bandera {
+            self.marcar(i);
+        } else {
+            self.abrir_casilla(i);
+        }
+    }
+
+    /// Una mina sin bandera, para las fotos.
+    pub fn una_mina(&self) -> usize {
+        let campo = &self.minas.as_ref().expect("se juega al Buscaminas").campo;
+        let suelta = |i: &usize| campo.mina(*i) && campo.casilla(*i) == Casilla::Cerrada;
+        (campo.len() / 2..campo.len()).find(suelta).expect("queda alguna")
+    }
+
+    pub fn ha_acabado(&self) -> bool {
+        self.acabada()
+    }
+
+    /// Cuántas manos se han acabado, y si se están viendo las cuentas de la última. Para las fotos.
+    pub fn manos(&self) -> usize {
+        self.otro.as_ref().map_or(0, |o| o.jugadas())
+    }
+
+    pub fn manos_acabadas(&self) -> bool {
+        self.otro.as_ref().is_some_and(|o| o.en_pausa())
+    }
+
+    pub fn parte_abierta(&self) -> f32 {
+        self.meta_avance()
+    }
+
     pub fn se_acaba_sola(&self) -> bool {
         self.lista.is_some()
+    }
+
+    /// Un paso más de la guía, para las fotos. Devuelve si quedaba algo por enseñar.
+    pub fn sigue_la_guia(&mut self) -> bool {
+        let Some(g) = self.guia.as_ref().filter(|g| !g.sabe()) else { return false };
+        if g.mira() {
+            // Que sigan los demás hasta la próxima cosa que contar.
+            self.orden(Orden::Mazo);
+            (0..45).for_each(|_| {
+                self.avanza(1.0 / 60.0);
+            });
+            return true;
+        }
+        self.orden(Orden::Guia(if g.espera_el_boton() { Guiado::Sigue } else { Guiado::Hazla }));
+        true
+    }
+
+    /// Si nadie está pensando ni moviendo.
+    pub fn me_toca(&self) -> bool {
+        self.otro.as_ref().is_none_or(|o| o.me_toca())
     }
 
     pub fn en_fiesta(&self) -> bool {
         self.fiesta.is_some()
     }
 
-    /// Para las fotos: 0, las cartas botan; 1, giran en remolino.
+    /// Para las fotos: 0, las cartas van en cinta; 1, giran en remolino.
     pub fn elegir_fiesta(&mut self, cual: u8) {
         self.cual_fiesta = cual;
     }

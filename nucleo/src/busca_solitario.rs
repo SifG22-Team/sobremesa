@@ -1,5 +1,4 @@
 //! El buscador del Solitario. Explora primero las posiciones más prometedoras y no repite ninguna.
-//! No cuenta con el límite de repasos de Vegas.
 
 use crate::baraja::{revolver, Carta};
 use crate::partida::{Jugada, Mesa, Sitio};
@@ -15,9 +14,14 @@ struct Pos {
     en_monton: u8,
     /// Cuántas del montón están ya en el descarte.
     fuera: u8,
+    /// Las veces que aún se le puede dar la vuelta al descarte, o `SIN_LIMITE`.
+    vueltas: u8,
     /// La carta más alta de cada palo en su base; 0 si está vacía.
     bases: [u8; 4],
 }
+
+/// Fuera de Las Vegas se repasa el mazo cuanto se quiera.
+pub(crate) const SIN_LIMITE: u8 = u8::MAX;
 
 #[derive(Clone, Copy)]
 struct Pila {
@@ -32,6 +36,8 @@ enum Paso {
     Monton {
         i: u8,
         robos: u8,
+        /// Si por el camino se le ha dado la vuelta al descarte.
+        vuelta: bool,
         a: Destino,
     },
     Columna {
@@ -82,13 +88,14 @@ impl Pila {
 }
 
 impl Pos {
-    fn new(mesa: &Mesa) -> Self {
+    fn new(mesa: &Mesa, vueltas: u8) -> Self {
         let byte = |c: &Carta| c.indice() as u8;
         let mut pos = Pos {
             columnas: [Pila { cartas: [0; 19], n: 0, tapadas: 0 }; 7],
             monton: [0; 24],
             en_monton: 0,
             fuera: mesa.descarte.len() as u8,
+            vueltas,
             bases: [0; 4],
         };
         for c in mesa.descarte.iter().chain(mesa.mazo.iter().rev()) {
@@ -128,8 +135,8 @@ impl Pos {
         }
         h = revolver(h ^ monton);
         // Robando de una en una se llega siempre a todas, así que da igual por dónde vaya el mazo.
-        if robar > 1 {
-            h = revolver(h ^ (self.fuera as u64 + 1));
+        if robar > 1 || self.vueltas != SIN_LIMITE {
+            h = revolver(h ^ (self.fuera as u64 + 1) ^ (self.vueltas as u64) << 8);
         }
         let mut suma = 0u64;
         for pila in &self.columnas {
@@ -209,28 +216,28 @@ impl Pos {
         }
         let (n, fuera) = (self.en_monton, self.fuera);
         let mut vistas = 0u32;
-        let mut mirar = |i: u8, robos: u8| {
+        let mut mirar = |i: u8, robos: u8, vuelta: bool| {
             if vistas & 1 << i == 0 {
                 vistas |= 1 << i;
-                self.destinos(self.monton[i as usize], |a| pasos.push(Paso::Monton { i, robos, a }));
+                self.destinos(self.monton[i as usize], |a| pasos.push(Paso::Monton { i, robos, vuelta, a }));
             }
         };
         if fuera > 0 {
-            mirar(fuera - 1, 0);
+            mirar(fuera - 1, 0, false);
         }
         let (mut van, mut robos) = (fuera, 0);
         while van < n {
             van = (van + robar).min(n);
             robos += 1;
-            mirar(van - 1, robos);
+            mirar(van - 1, robos, false);
         }
         // Darle la vuelta al descarte también es robar una vez.
-        if n > 0 {
+        if n > 0 && self.vueltas > 0 {
             (van, robos) = (0, robos + 1);
             while van < n {
                 van = (van + robar).min(n);
                 robos += 1;
-                mirar(van - 1, robos);
+                mirar(van - 1, robos, true);
             }
         }
         for p in 0..4u8 {
@@ -243,7 +250,10 @@ impl Pos {
 
     fn dar(&mut self, paso: Paso) {
         match paso {
-            Paso::Monton { i, a, .. } => {
+            Paso::Monton { i, vuelta, a, .. } => {
+                if vuelta && self.vueltas != SIN_LIMITE {
+                    self.vueltas -= 1;
+                }
                 let c = self.monton[i as usize];
                 self.monton.copy_within(i as usize + 1..self.en_monton as usize, i as usize);
                 self.en_monton -= 1;
@@ -272,14 +282,14 @@ impl Pos {
 }
 
 /// Busca cómo ganar desde `mesa`, mirando como mucho `limite` posiciones.
-pub(crate) fn buscar(mesa: &Mesa, robar: u8, limite: usize, sigue: &dyn Fn() -> bool) -> Salida {
+pub(crate) fn buscar(mesa: &Mesa, robar: u8, vueltas: u8, limite: usize, sigue: &dyn Fn() -> bool) -> Salida {
     struct Nodo {
         pos: Pos,
         padre: u32,
         paso: Option<Paso>,
         hondo: u32,
     }
-    let inicio = Pos::new(mesa);
+    let inicio = Pos::new(mesa, vueltas);
     if inicio.ganada() {
         return Salida::Si(Vec::new());
     }
@@ -326,7 +336,7 @@ fn traducir(mesa: &Mesa, camino: &[Paso]) -> Vec<Jugada> {
             huecos[c.palo() as usize] = Some(i);
         }
     }
-    let mut pos = Pos::new(mesa);
+    let mut pos = Pos::new(mesa, SIN_LIMITE);
     let mut jugadas = Vec::new();
     for &paso in camino {
         let mut hueco = |palo: usize| {
@@ -334,7 +344,7 @@ fn traducir(mesa: &Mesa, camino: &[Paso]) -> Vec<Jugada> {
             Sitio::Base(*huecos[palo].get_or_insert_with(|| libre.expect("hay una base por palo")))
         };
         let jugada = match paso {
-            Paso::Monton { i, robos, a } => {
+            Paso::Monton { i, robos, a, .. } => {
                 jugadas.extend((0..robos).map(|_| Jugada::Robar));
                 let a = match a {
                     Destino::Base => hueco(palo(pos.monton[i as usize])),

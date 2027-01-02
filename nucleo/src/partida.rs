@@ -1,7 +1,7 @@
 //! Una partida de cualquiera de los juegos: la mesa, las jugadas, deshacerlas, los puntos, el reloj y guardarla.
 
 use crate::baraja::{Carta, Palo};
-use crate::{solitario, spider};
+use crate::{carta_blanca, solitario, spider};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Puntos {
@@ -15,9 +15,15 @@ pub enum Puntos {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reglas {
     /// `robar` son las cartas que salen del mazo de cada vez: 1 o 3.
-    Solitario { robar: u8, puntos: Puntos },
+    Solitario {
+        robar: u8,
+        puntos: Puntos,
+    },
     /// Con 1, 2 o 4 palos. Cuantos más, más difícil.
-    Spider { palos: u8 },
+    Spider {
+        palos: u8,
+    },
+    CartaBlanca,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -25,6 +31,8 @@ pub enum Sitio {
     Descarte,
     Base(usize),
     Columna(usize),
+    /// Una de las casillas libres de la Carta blanca, donde cabe una sola carta.
+    Celda(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -52,6 +60,10 @@ pub struct Mesa {
     pub descarte: Vec<Carta>,
     pub bases: Vec<Vec<Carta>>,
     pub columnas: Vec<Columna>,
+    /// Las casillas libres. Solo las hay en la Carta blanca.
+    pub celdas: Vec<Vec<Carta>>,
+    /// Veces que se le ha dado la vuelta al descarte.
+    pub repasos: u32,
 }
 
 impl Mesa {
@@ -64,6 +76,7 @@ impl Mesa {
         let pila = match de {
             Sitio::Descarte if cuantas == 1 => &self.descarte,
             Sitio::Base(i) if cuantas == 1 => self.bases.get(i)?,
+            Sitio::Celda(i) if cuantas == 1 => self.celdas.get(i)?,
             Sitio::Columna(i) if cuantas >= 1 => &self.columnas.get(i)?.vistas,
             _ => return None,
         };
@@ -75,6 +88,7 @@ impl Mesa {
             Sitio::Descarte => &mut self.descarte,
             Sitio::Base(i) => &mut self.bases[i],
             Sitio::Columna(i) => &mut self.columnas[i].vistas,
+            Sitio::Celda(i) => &mut self.celdas[i],
         }
     }
 
@@ -89,7 +103,8 @@ impl Mesa {
     /// Todos los sitios de la mesa, de las columnas al descarte.
     pub fn sitios(&self) -> impl Iterator<Item = Sitio> {
         let columnas = (0..self.columnas.len()).map(Sitio::Columna);
-        columnas.chain((0..self.bases.len()).map(Sitio::Base)).chain([Sitio::Descarte])
+        let celdas = (0..self.celdas.len()).map(Sitio::Celda);
+        columnas.chain(celdas).chain((0..self.bases.len()).map(Sitio::Base)).chain([Sitio::Descarte])
     }
 
     /// Le da la vuelta a la carta tapada que se haya quedado encima de cada columna. Devuelve cuántas.
@@ -110,7 +125,6 @@ struct Antes {
     cuando: u32,
     mesa: Mesa,
     puntos: i32,
-    repasos: u32,
 }
 
 /// Una partida en marcha.
@@ -120,14 +134,14 @@ pub struct Partida {
     pub reglas: Reglas,
     mesa: Mesa,
     puntos: i32,
-    /// Veces que se le ha dado la vuelta al descarte.
-    repasos: u32,
     segundos: u32,
     antes: Vec<Antes>,
     /// Lo deshecho, para poder rehacerlo. La última es la próxima que se rehace.
     despues: Vec<Jugada>,
     /// Mientras se acaba sola no se quitan puntos: repasar el mazo ya no es culpa de nadie.
     pub acabando: bool,
+    /// Si en algún momento se ha jugado sin reloj: lo que diga el tiempo ya no vale.
+    pub sin_tiempo: bool,
 }
 
 impl Partida {
@@ -141,17 +155,18 @@ impl Partida {
                 assert!(matches!(palos, 1 | 2 | 4), "solo se juega con 1, 2 o 4 palos");
                 (spider::repartir(numero, palos), 500)
             }
+            Reglas::CartaBlanca => (carta_blanca::repartir(numero), 0),
         };
         Partida {
             numero,
             reglas,
             mesa,
             puntos,
-            repasos: 0,
             segundos: 0,
             antes: Vec::new(),
             despues: Vec::new(),
             acabando: false,
+            sin_tiempo: false,
         }
     }
 
@@ -185,16 +200,18 @@ impl Partida {
         match jugada {
             Jugada::Robar => match self.reglas {
                 Reglas::Spider { .. } => spider::se_puede_repartir(&self.mesa),
+                Reglas::CartaBlanca => false,
                 Reglas::Solitario { .. } if !self.mesa.mazo.is_empty() => true,
                 // En Vegas el mazo se pasa tantas veces como cartas se roban; en lo demás, sin límite.
                 Reglas::Solitario { robar, puntos } => {
-                    !self.mesa.descarte.is_empty() && (puntos != Puntos::Vegas || self.repasos + 1 < robar as u32)
+                    !self.mesa.descarte.is_empty() && (puntos != Puntos::Vegas || self.mesa.repasos + 1 < robar as u32)
                 }
             },
             Jugada::Mover { de, a, cuantas } => {
                 let admite = match self.reglas {
                     Reglas::Solitario { .. } => solitario::admite,
                     Reglas::Spider { .. } => spider::admite,
+                    Reglas::CartaBlanca => carta_blanca::admite,
                 };
                 de != a && self.coger(de, cuantas).is_some_and(|cartas| admite(&self.mesa, a, cartas))
             }
@@ -208,6 +225,7 @@ impl Partida {
             Reglas::Solitario { .. } => Some(cartas),
             // Lo que ya está en su base no vuelve a la mesa.
             Reglas::Spider { .. } => Some(cartas).filter(|c| matches!(de, Sitio::Columna(_)) && spider::seguidas(c)),
+            Reglas::CartaBlanca => Some(cartas).filter(|c| !matches!(de, Sitio::Base(_)) && carta_blanca::seguidas(c)),
         }
     }
 
@@ -220,19 +238,14 @@ impl Partida {
         if self.despues.pop() != Some(jugada) {
             self.despues.clear();
         }
-        self.antes.push(Antes {
-            jugada,
-            cuando: self.segundos,
-            mesa: self.mesa.clone(),
-            puntos: self.puntos,
-            repasos: self.repasos,
-        });
+        self.antes.push(Antes { jugada, cuando: self.segundos, mesa: self.mesa.clone(), puntos: self.puntos });
         match jugada {
             Jugada::Robar => self.robar(),
             Jugada::Mover { de, a, cuantas } => self.mover(de, a, cuantas),
         }
         if self.ganada()
             && self.segundos >= 30
+            && !self.sin_tiempo
             && matches!(self.reglas, Reglas::Solitario { puntos: Puntos::Normal, .. })
         {
             self.puntos += (700_000 / self.segundos) as i32;
@@ -244,11 +257,11 @@ impl Partida {
         match self.reglas {
             Reglas::Solitario { robar, .. } => {
                 if solitario::robar(&mut self.mesa, robar) {
-                    self.repasos += 1;
+                    self.mesa.repasos += 1;
                     // Robando de una en una cuesta desde el primer repaso; de tres en tres hay tres gratis.
                     match robar {
                         1 => self.sumar(-100),
-                        _ if self.repasos > 3 => self.sumar(-20),
+                        _ if self.mesa.repasos > 3 => self.sumar(-20),
                         _ => {}
                     }
                 }
@@ -257,6 +270,7 @@ impl Partida {
                 spider::robar(&mut self.mesa);
                 self.tras_mover_en_spider();
             }
+            Reglas::CartaBlanca => {}
         }
     }
 
@@ -264,7 +278,11 @@ impl Partida {
         let origen = self.mesa.pila(de);
         let cartas = origen.split_off(origen.len() - cuantas);
         self.mesa.pila(a).extend(cartas);
-        let Reglas::Solitario { puntos, .. } = self.reglas else { return self.tras_mover_en_spider() };
+        let puntos = match self.reglas {
+            Reglas::Solitario { puntos, .. } => puntos,
+            Reglas::Spider { .. } => return self.tras_mover_en_spider(),
+            Reglas::CartaBlanca => return,
+        };
 
         let vegas = puntos == Puntos::Vegas;
         match (de, a) {
@@ -288,9 +306,14 @@ impl Partida {
         self.sumar(hechas as i32 * 100 - 1);
     }
 
-    /// En el Solitario, solo con la puntuación normal. Nunca se baja de cero.
+    /// Si con estas reglas se llevan puntos, que son tantos como se pueda.
+    pub fn con_puntos(&self) -> bool {
+        matches!(self.reglas, Reglas::Solitario { puntos: Puntos::Normal, .. } | Reglas::Spider { .. })
+    }
+
+    /// Nunca se baja de cero.
     fn sumar(&mut self, puntos: i32) {
-        let cuenta = !matches!(self.reglas, Reglas::Solitario { puntos: Puntos::Vegas | Puntos::Ninguno, .. });
+        let cuenta = self.con_puntos();
         if cuenta && (puntos > 0 || !self.acabando) {
             self.puntos = (self.puntos + puntos).max(0);
         }
@@ -316,8 +339,8 @@ impl Partida {
         if !self.se_puede_deshacer() {
             return false;
         }
-        let Antes { jugada, mesa, puntos, repasos, .. } = self.antes.pop().expect("ya se ha mirado que hay");
-        (self.mesa, self.puntos, self.repasos) = (mesa, puntos, repasos);
+        let Antes { jugada, mesa, puntos, .. } = self.antes.pop().expect("ya se ha mirado que hay");
+        (self.mesa, self.puntos) = (mesa, puntos);
         self.despues.push(jugada);
         true
     }
@@ -325,6 +348,15 @@ impl Partida {
     /// La jugada que se haría al rehacer.
     pub fn rehacer(&self) -> Option<Jugada> {
         self.despues.last().copied()
+    }
+
+    /// Cuántas cartas caben juntas en una columna. Solo hay un tope en la Carta blanca.
+    pub fn de_una_vez(&self, a: usize) -> usize {
+        if self.reglas == Reglas::CartaBlanca {
+            carta_blanca::de_una_vez(&self.mesa, a)
+        } else {
+            13
+        }
     }
 
     /// Para el doble clic: a qué base puede ir la carta de encima. En el Spider las escaleras se recogen solas.
@@ -352,8 +384,7 @@ impl Partida {
         if self.ganada() || self.mesa.tapadas() > 0 || matches!(self.reglas, Reglas::Spider { .. }) {
             return None;
         }
-        let mut copia =
-            Partida { mesa: self.mesa.clone(), repasos: self.repasos, ..Partida::new(self.numero, self.reglas) };
+        let mut copia = Partida { mesa: self.mesa.clone(), ..Partida::new(self.numero, self.reglas) };
         copia.acabando = true;
         let mut jugadas = Vec::new();
         let mut sin_subir = 0;
@@ -376,12 +407,14 @@ impl Partida {
             Sitio::Descarte => "D".to_owned(),
             Sitio::Base(i) => format!("B{i}"),
             Sitio::Columna(i) => format!("C{i}"),
+            Sitio::Celda(i) => format!("L{i}"),
         };
         let reglas = match self.reglas {
             Reglas::Solitario { robar, puntos: Puntos::Normal } => format!("{robar} normal"),
             Reglas::Solitario { robar, puntos: Puntos::Vegas } => format!("{robar} vegas"),
             Reglas::Solitario { robar, puntos: Puntos::Ninguno } => format!("{robar} ninguno"),
             Reglas::Spider { palos } => format!("spider {palos}"),
+            Reglas::CartaBlanca => "blanca 4".to_owned(),
         };
         let mut texto = format!("{} {reglas} {} {}", self.numero, self.segundos, self.puntos);
         for Antes { jugada, cuando, puntos, .. } in &self.antes {
@@ -399,12 +432,14 @@ impl Partida {
             ("D", "") => Some(Sitio::Descarte),
             ("B", i) => i.parse().ok().map(Sitio::Base),
             ("C", i) => i.parse().ok().map(Sitio::Columna),
+            ("L", i) => i.parse().ok().map(Sitio::Celda),
             _ => None,
         };
         let mut trozos = texto.split_whitespace();
         let numero = trozos.next()?.parse().ok()?;
         let reglas = match (trozos.next()?, trozos.next()?) {
             ("spider", palos) => Reglas::Spider { palos: palos.parse().ok().filter(|p| matches!(p, 1 | 2 | 4))? },
+            ("blanca", "4") => Reglas::CartaBlanca,
             (robar, puntos) => {
                 let puntos = match puntos {
                     "normal" => Puntos::Normal,

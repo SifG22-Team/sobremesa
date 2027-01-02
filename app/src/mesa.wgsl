@@ -11,6 +11,9 @@ struct Sale { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
     return Sale(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), uv);
 }
 
+// Con `pow` y un número negativo, cada gráfica hace lo que quiere.
+fn cuad(x: f32) -> f32 { return x * x; }
+
 fn azar(p: vec2i) -> f32 {
     var h = u32(p.x) * 0x9E3779B1u ^ u32(p.y) * 0x85EBCA77u;
     h = (h ^ (h >> 15u)) * 0x2C1B3C6Du;
@@ -43,57 +46,60 @@ fn foco(p: vec2f) -> f32 {
     return exp(-dot(d, d) * mix(2.7, 2.0, c.avance));
 }
 
-fn raya(d: f32, ancho: f32) -> f32 {
-    return 1.0 - smoothstep(ancho * 0.4, ancho, abs(d));
-}
-
-// Una onda cerrada alrededor del centro. Se divide por lo inclinada que va para que la línea no engorde.
-fn onda(r: f32, a: f32, radio: f32, alto: f32, puntas: f32, fase: f32, ancho: f32) -> f32 {
-    let d = r - radio - alto * cos(a * puntas + fase);
-    let cuesta = alto * puntas * sin(a * puntas + fase) / max(r, 0.02);
-    return raya(d / sqrt(1.0 + cuesta * cuesta), ancho);
-}
-
-// El mismo trenzado que llevan los dorsos, grabado en la tela.
-fn dibujo(p: vec2f) -> f32 {
-    let q = p - vec2f(0.0, 0.52);
-    let r = length(q);
-    let a = atan2(q.y, q.x);
-    var h = raya(r - 0.430, 0.0045) + raya(r - 0.418, 0.0022) + raya(r - 0.236, 0.0028) + raya(r - 0.096, 0.0028);
-    for (var k = 0; k < 4; k++) {
-        let f = f32(k) * 1.5708;
-        h = max(h, onda(r, a, 0.327, 0.076, 12.0, f, 0.0034));
-        h = max(h, onda(r, a, 0.166, 0.056, 8.0, f, 0.0032));
-    }
-    h = max(h, onda(r, a, 0.446, 0.009, 60.0, 0.0, 0.0028));
-    h = max(h, onda(r, a, 0.056, 0.026, 6.0, 0.0, 0.0032));
-    return min(h, 1.0);
-}
-
-fn tapete(p: vec2f, px: vec2f, l: f32) -> vec3f {
-    var col = mix(vec3f(0.004, 0.040, 0.030), vec3f(0.030, 0.330, 0.190), l) + vec3f(0.10, 0.15, 0.04) * l * l * l;
+// Un paño de mesa de juego: fibras cortas y apelmazadas que cogen la luz de arriba a la izquierda.
+fn fieltro(p: vec2f, px: vec2f, l: f32, hondo: vec3f, claro: vec3f) -> vec3f {
+    var col = mix(hondo, claro, l) + claro * vec3f(0.55, 0.20, 0.45) * l * l * l * 0.35;
     if c.detalle > 1.0 {
-        let e = 0.0016;
-        let relieve = dibujo(p + vec2f(-e, -e)) - dibujo(p + vec2f(e, e));
-        col *= 1.0 + relieve * 0.15 - dibujo(p) * 0.05;
-        let hebra = ruido(px * vec2f(0.85, 0.11)) + ruido(px * vec2f(0.11, 0.85) + 40.0) - 1.0;
-        col *= 1.0 + hebra * 0.20 + (azar(vec2i(px)) - 0.5) * 0.13 + (capas(p * 5.0, 3) - 0.44) * 0.14;
+        let q = px * 0.155;
+        let bulto = capas(q, 2) - capas(q + vec2f(0.34, 0.34), 2);
+        let fibra = ruido(px * vec2f(0.95, 0.21)) + ruido(px * vec2f(0.21, 0.95) + 40.0) - 1.0;
+        col *= 1.0 + bulto * 0.34 + fibra * 0.11 + (azar(vec2i(px)) - 0.5) * 0.085 + (capas(p * 4.0, 3) - 0.44) * 0.10;
     }
     return col;
 }
 
+// Una estera de junco al sol: tiras finas que pasan unas por encima de otras, en diagonal, cada una con su tono.
+fn estera(p: vec2f, foco: f32) -> vec3f {
+    let l = mix(0.34, 1.0, foco);
+    let base = mix(vec3f(0.130, 0.080, 0.170), vec3f(0.430, 0.310, 0.540), l);
+    if c.detalle <= 1.0 { return base * 0.86; }
+    let q = mat2x2f(0.7071, 0.7071, -0.7071, 0.7071) * p * 118.0;
+    let casilla = floor(q);
+    let f = fract(q);
+    let suma = casilla.x + casilla.y;
+    let tumbada = suma - 2.0 * floor(suma * 0.5) < 0.5;
+    let largo = select(f.y, f.x, tumbada);
+    let ancho = select(f.x, f.y, tumbada);
+    let tira = select(vec2i(i32(casilla.x), 901), vec2i(i32(casilla.y), 77), tumbada);
+    let alto = sqrt(max(1.0 - cuad(ancho * 2.0 - 1.0), 0.0)) * (0.55 + 0.45 * sin(largo * 3.1416));
+    let sigue = select(q.y, q.x, tumbada);
+    let fibra = ruido(vec2f(ancho * 4.0 + f32(tira.x) * 7.3, sigue * 0.45)) - 0.5;
+    let tono = azar(tira) - 0.5;
+    var col = base * (0.86 + 0.13 * alto + select(-0.030, 0.030, tumbada) + fibra * 0.09 + tono * 0.05);
+    col += base * vec3f(0.08, 0.0, 0.05) * tono;
+    // Manchas grandes, de lo que ha vivido.
+    return col * (1.0 + (capas(p * 2.3 + 4.0, 4) - 0.46) * 0.34);
+}
+
+// Una noche con cortinas de luz: verdes por abajo, violetas por arriba, hechas de rayos que suben.
 fn aurora(p: vec2f, l: f32) -> vec3f {
-    var col = mix(vec3f(0.002, 0.010, 0.040), vec3f(0.006, 0.150, 0.400), l) + vec3f(0.02, 0.16, 0.20) * l * l;
-    for (var i = 0; i < 6; i++) {
+    var col = mix(vec3f(0.006, 0.020, 0.036), vec3f(0.020, 0.090, 0.118), l);
+    if c.detalle > 1.0 {
+        let q = p * 74.0;
+        let casilla = vec2i(floor(q));
+        let centro = vec2f(azar(casilla + 11), azar(casilla + 37)) * 0.6 + 0.2;
+        let brilla = smoothstep(0.985, 1.0, azar(casilla));
+        col += vec3f(0.75, 0.88, 1.0) * brilla * smoothstep(0.085, 0.0, length(fract(q) - centro)) * (0.9 - 0.6 * p.y);
+    }
+    for (var i = 0; i < 3; i++) {
         let f = f32(i);
-        let y = 0.16 + 0.135 * f + 0.150 * sin(p.x * (1.25 + 0.17 * f) + f * 1.35 + 0.4) + 0.045 * sin(p.x * 3.3 - f * 2.1);
-        let d = p.y - y;
-        // Canto afilado por arriba y un velo largo que cae.
-        let velo = smoothstep(-0.0035, 0.0005, d) * exp(-max(d, 0.0) / (0.075 + 0.018 * f));
-        let filo = exp(-pow(d / 0.0035, 2.0));
-        let fuerza = 0.30 + 0.70 * pow(0.5 + 0.5 * sin(p.x * 1.7 + f * 2.4), 2.0);
-        let tono = mix(vec3f(0.05, 0.62, 0.95), vec3f(0.10, 0.92, 0.68), 0.5 + 0.5 * sin(f * 1.9 + p.x * 1.2));
-        col += tono * (velo * 0.26 + filo * 0.22) * fuerza * (0.25 + 0.95 * l);
+        let canto = 0.40 + 0.21 * f + 0.10 * sin(p.x * 1.9 + f * 2.3 + 0.6) + 0.035 * sin(p.x * 5.3 - f * 1.1);
+        let d = canto - p.y;
+        let rayo = ruido(vec2f(p.x * 15.0 + f * 9.0 + d * 1.4, f * 3.1 + 0.5));
+        let fino = ruido(vec2f(p.x * 62.0 + f * 31.0 + d * 2.0, f * 1.7 + 7.5));
+        let velo = smoothstep(-0.018, 0.035, d) * exp(-max(d, 0.0) / (0.085 + 0.17 * rayo));
+        let tono = mix(vec3f(0.08, 0.80, 0.40), vec3f(0.44, 0.16, 0.74), smoothstep(0.03, 0.30, d));
+        col += tono * velo * (0.30 + 0.70 * rayo) * (0.70 + 0.30 * fino) * 0.74 * (0.38 + 0.80 * l);
     }
     return col;
 }
@@ -106,7 +112,7 @@ fn caoba(p: vec2f, px: vec2f, l: f32) -> vec3f {
     var madera = mix(vec3f(0.150, 0.036, 0.018), vec3f(0.460, 0.160, 0.068), veta * 0.50 + fina * 0.62);
     if c.detalle > 1.0 { madera *= 1.0 - poro * 0.30; }
     // El barniz devuelve la luz del foco.
-    let brillo = exp(-pow((p.y - 0.30 - 0.03 * p.x) * 5.0, 2.0) - p.x * p.x * 1.6);
+    let brillo = exp(-cuad((p.y - 0.30 - 0.03 * p.x) * 5.0) - p.x * p.x * 1.6);
     return madera * mix(0.10, 1.42, l) + vec3f(1.0, 0.80, 0.58) * brillo * 0.09;
 }
 
@@ -175,7 +181,7 @@ fn prisma(p: vec2f, l: f32) -> vec3f {
         let a = 0.55 + f * 0.62;
         let d = p.x * cos(a) + (p.y - 0.46) * sin(a) + 0.34 * sin(f * 2.3 + 0.6);
         col *= 1.0 + 0.20 * (smoothstep(-0.0015, 0.0015, d) - 0.5);
-        col += vec3f(0.50, 0.62, 1.0) * exp(-pow(d / 0.0022, 2.0)) * 0.080 * (0.2 + l);
+        col += vec3f(0.50, 0.62, 1.0) * exp(-cuad(d / 0.0022)) * 0.080 * (0.2 + l);
     }
     // Cruza por abajo, donde casi nunca hay cartas.
     let foco_en = vec2f(-0.34, 0.70);
@@ -183,7 +189,7 @@ fn prisma(p: vec2f, l: f32) -> vec3f {
     let r = length(v);
     // Entra…
     let entra = v.y - v.x * 0.34;
-    col += vec3f(0.92, 0.96, 1.0) * (exp(-pow(entra / 0.0042, 2.0)) * 0.75 + exp(-pow(entra / 0.028, 2.0)) * 0.16)
+    col += vec3f(0.92, 0.96, 1.0) * (exp(-cuad(entra / 0.0042)) * 0.75 + exp(-cuad(entra / 0.028)) * 0.16)
         * smoothstep(0.012, -0.012, v.x) * (0.35 + 0.65 * exp(-r * 1.2));
     // …y sale.
     let a = atan2(v.y, v.x);
@@ -198,17 +204,20 @@ fn prisma(p: vec2f, l: f32) -> vec3f {
     let l = foco(p);
     var col: vec3f;
     switch i32(c.mesa) {
-        case 0: { col = tapete(p, e.pos.xy, l); }
+        case 0: { col = fieltro(p, e.pos.xy, l, vec3f(0.004, 0.118, 0.036), vec3f(0.040, 0.520, 0.200)); }
         case 1: { col = aurora(p, l); }
         case 2: { col = caoba(p, e.pos.xy, l); }
         case 3: { col = terciopelo(p, e.pos.xy, l); }
         case 4: { col = marmol(p, l); }
-        default: { col = prisma(p, l); }
+        case 5: { col = prisma(p, l); }
+        case 6: { col = estera(p, l); }
+        default: { col = fieltro(p, e.pos.xy, l, vec3f(0.004, 0.050, 0.150), vec3f(0.050, 0.300, 0.620)); }
     }
     col *= 1.0 + 0.22 * c.avance;
     // Se oscurece hacia las esquinas y se comprime lo muy claro.
     let q = e.uv * (1.0 - e.uv.yx);
-    col *= 0.42 + 0.58 * pow(clamp(q.x * q.y * 18.0, 0.0, 1.0), 0.32);
+    // La estera es clara: está al sol, no debajo de una lámpara.
+    col *= 1.0 - select(0.58, 0.36, c.mesa == 6.0) * (1.0 - pow(clamp(q.x * q.y * 18.0, 0.0, 1.0), 0.32));
     col = col / (1.0 + max(max(col.r, max(col.g, col.b)) - 0.75, 0.0));
     return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)) + (azar(vec2i(e.pos.xy) + 77) - 0.5) / 200.0, 1.0);
 }

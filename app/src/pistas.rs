@@ -18,7 +18,7 @@ impl Pista {
     pub const VUELTA: f32 = 1.5;
 }
 
-fn mayuscula(texto: &str) -> String {
+pub(crate) fn mayuscula(texto: &str) -> String {
     let mut letras = texto.chars();
     letras.next().map_or(String::new(), |c| c.to_uppercase().chain(letras).collect())
 }
@@ -58,8 +58,10 @@ impl Escena {
 
     /// Sin saber si lleva a ganar, la jugada que más promete.
     fn tanteo(&self) -> Option<Jugada> {
-        if self.juego() == Juego::Spider {
-            return self.tanteo_de_spider();
+        match self.juego() {
+            Juego::Spider => return self.tanteo_de_spider(),
+            Juego::CartaBlanca => return self.tanteo_de_blanca(),
+            _ => {}
         }
         let mesa = self.partida.mesa();
         let origenes = || (0..7).map(Sitio::Columna).chain([Sitio::Descarte]);
@@ -119,6 +121,29 @@ impl Escena {
         mejor.filter(|(vale, _)| *vale > 0).map(|(_, j)| j).or(repartir).or(mejor.map(|(_, j)| j))
     }
 
+    /// Subir, poner unas sobre otras, vaciar casillas y, si no queda otra, ocuparlas.
+    fn tanteo_de_blanca(&self) -> Option<Jugada> {
+        let mesa = self.partida.mesa();
+        let sueltas = || (0..mesa.celdas.len()).map(Sitio::Celda);
+        let columnas = || (0..mesa.columnas.len()).map(Sitio::Columna);
+        let vale = |j: &Jugada| self.partida.vale(*j);
+        let sube = columnas().chain(sueltas()).find_map(|de| self.partida.a_base(de));
+        let sobre = |de: Sitio, cuantas: usize| {
+            let con_cartas = columnas().filter(|a| !self.pila(*a).is_empty());
+            con_cartas.map(move |a| Jugada::Mover { de, a, cuantas }).find(vale)
+        };
+        let de_casilla = || sueltas().find_map(|de| sobre(de, 1));
+        // Las tiras, enteras: partirlas casi nunca ayuda.
+        let tira = |de: Sitio| (1..=13).take_while(|n| self.partida.coger(de, *n).is_some()).last();
+        let de_columna = || columnas().find_map(|de| sobre(de, tira(de)?));
+        let a_casilla = || {
+            let corta = columnas().filter(|de| !self.pila(*de).is_empty()).min_by_key(|de| self.pila(*de).len())?;
+            sueltas().map(|a| Jugada::Mover { de: corta, a, cuantas: 1 }).find(vale)
+        };
+        let a_vacia = || sueltas().find_map(|de| columnas().map(|a| Jugada::Mover { de, a, cuantas: 1 }).find(vale));
+        sube.or_else(de_casilla).or_else(de_columna).or_else(a_casilla).or_else(a_vacia)
+    }
+
     /// Con un solo palo no hace falta decir cuál.
     fn nombre(&self, c: &Carta) -> String {
         match self.partida.reglas {
@@ -138,20 +163,21 @@ impl Escena {
                 let sobre = self.pila(a).last().map(|c| self.nombre(c));
                 let hecho = match (de, a, sobre) {
                     (_, Sitio::Base(_), _) => format!("Sube {carta} a su base"),
+                    (_, Sitio::Celda(_), _) => format!("Deja {carta} en una casilla libre"),
                     (Sitio::Base(_), _, Some(otra)) => format!("Baja {carta} de su base sobre {otra}"),
                     (_, _, Some(otra)) if cuantas > 1 => format!("Lleva {carta} y lo que tiene encima sobre {otra}"),
                     (_, _, Some(otra)) => format!("Pon {carta} sobre {otra}"),
                     (_, _, None) if cuantas > 1 => format!("Lleva {carta} y lo que tiene encima a la columna vacía"),
                     (_, _, None) => format!("Lleva {carta} a la columna vacía"),
                 };
-                let spider = self.juego() == Juego::Spider;
+                let solo_reyes = self.juego() == Juego::Solitario;
                 let porque = match (de, a) {
                     (_, Sitio::Columna(a)) if self.seguiria(de, cuantas, a) == 13 => ": completas la escalera",
                     (Sitio::Columna(i), _) if self.pila(de).len() == cuantas => {
-                        match (self.partida.mesa().columnas[i].tapadas.is_empty(), spider) {
+                        match (self.partida.mesa().columnas[i].tapadas.is_empty(), solo_reyes) {
                             (false, _) => ": destapas una carta",
-                            (true, false) => ": dejas un hueco para un rey",
-                            (true, true) => ": dejas una columna vacía",
+                            (true, true) => ": dejas un hueco para un rey",
+                            (true, false) => ": dejas una columna vacía",
                         }
                     }
                     _ => "",

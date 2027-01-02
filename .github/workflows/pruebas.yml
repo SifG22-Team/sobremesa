@@ -57,6 +57,12 @@ jobs:
           powershell -NoProfile -File herramientas/foto.ps1 "$(cygpath -w "$PWD/pantalla.png")"
           powershell -NoProfile -File herramientas/teclas.ps1 '{F10}' '{RIGHT}'
           powershell -NoProfile -File herramientas/foto.ps1 "$(cygpath -w "$PWD/menu.png")"
+          # Del menú de juegos al Ajedrez, que es en tres dimensiones.
+          powershell -NoProfile -File herramientas/teclas.ps1 '{ESC}' '8'
+          sleep 2
+          powershell -NoProfile -File herramientas/teclas.ps1 '{ENTER}'
+          sleep 6
+          powershell -NoProfile -File herramientas/foto.ps1 "$(cygpath -w "$PWD/juego.png")"
           taskkill //IM sobremesa.exe
           wait
       - name: Abrir el juego en macOS
@@ -70,6 +76,12 @@ jobs:
           swift herramientas/pulsar.swift 210 20
           sleep 1
           screencapture -x menu.png
+          # Del menú de juegos al Ajedrez, que es en tres dimensiones.
+          swift herramientas/pulsar.swift 590 800
+          sleep 1
+          swift herramientas/pulsar.swift 1013 500
+          sleep 8
+          screencapture -x juego.png
           osascript -e 'tell application id "net.sifg.sobremesa" to quit'
           sleep 2
           ! pgrep -x sobremesa
@@ -91,6 +103,10 @@ jobs:
           donde; echo "de $antes a $X,$Y"; test "$antes" != "$X,$Y"
           xdotool mousemove $((X + 130)) $((Y + 20)); sleep 0.3; xdotool click 1; sleep 1
           import -window root menu.png
+          # Del menú de juegos al Ajedrez, que es en tres dimensiones.
+          xdotool key Escape; sleep 0.5; xdotool key 8; sleep 3; xdotool key Return; sleep 8
+          kill -0 $juego
+          import -window root juego.png
           # La segunda avisa a la primera y se va.
           target/release/sobremesa
           kill -0 $juego
@@ -108,6 +124,7 @@ jobs:
           path: |
             pantalla.png
             menu.png
+            juego.png
           if-no-files-found: warn
 
   actualizar:

@@ -1,9 +1,11 @@
 //! Los dibujos: cartas, dorso y letras. Todo es vectorial y se pinta al tamaño justo de la pantalla.
 
 use nucleo::baraja::{Carta, Palo};
+use nucleo::mahjong::{Ficha, CARAS};
 use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 use resvg::usvg;
 use std::fmt::Write;
+use std::sync::OnceLock;
 use ttf_parser::{Face, OutlineBuilder, Tag};
 
 /// Las cartas se dibujan en una hoja de 360 × 540.
@@ -30,14 +32,24 @@ pub enum Mesa {
     Terciopelo,
     Marmol,
     Prisma,
+    Estera,
+    Pano,
 }
 
 impl Mesa {
-    pub const TODAS: [Mesa; 6] =
-        [Mesa::Tapete, Mesa::Aurora, Mesa::Caoba, Mesa::Terciopelo, Mesa::Marmol, Mesa::Prisma];
+    pub const TODAS: [Mesa; 8] = [
+        Mesa::Tapete,
+        Mesa::Aurora,
+        Mesa::Caoba,
+        Mesa::Terciopelo,
+        Mesa::Marmol,
+        Mesa::Prisma,
+        Mesa::Estera,
+        Mesa::Pano,
+    ];
 
     pub fn nombre(self) -> &'static str {
-        ["Tapete", "Aurora", "Caoba", "Terciopelo", "Mármol", "Prisma"][self as usize]
+        ["Tapete", "Aurora", "Caoba", "Terciopelo", "Mármol", "Prisma", "Estera", "Paño"][self as usize]
     }
 
     pub fn siguiente(self) -> Self {
@@ -50,7 +62,22 @@ impl Mesa {
 
     /// El color de la mesa en la penumbra, para el borde de la ventana.
     pub fn sombra(self) -> (u8, u8, u8) {
-        [(5, 33, 24), (3, 14, 34), (30, 10, 6), (34, 5, 12), (16, 16, 18), (12, 12, 24)][self as usize]
+        [(6, 40, 18), (4, 18, 26), (30, 10, 6), (34, 5, 12), (16, 16, 18), (12, 12, 24), (34, 21, 44), (5, 20, 44)]
+            [self as usize]
+    }
+
+    /// De qué color es el vidrio del Buscaminas sobre esta mesa.
+    pub fn vidrio(self) -> [f32; 3] {
+        [
+            [0.14, 0.60, 0.30],
+            [0.08, 0.60, 0.52],
+            [0.82, 0.46, 0.20],
+            [0.80, 0.20, 0.32],
+            [0.56, 0.60, 0.70],
+            [0.46, 0.38, 0.94],
+            [0.55, 0.40, 0.72],
+            [0.16, 0.40, 0.80],
+        ][self as usize]
     }
 }
 
@@ -246,12 +273,14 @@ fn dorso(mesa: Mesa) -> String {
     let (w, h) = HOJA;
     // Claro, oscuro, tinta y tinta viva.
     let (claro, oscuro, tinta, viva) = match mesa {
-        Mesa::Tapete => ("#a3202b", "#4d0a14", "#f3d9a4", "#fff3d2"),
-        Mesa::Aurora => ("#1467b8", "#04183f", "#8fe0ff", "#eafcff"),
+        Mesa::Tapete => ("#3c68c0", "#152f74", "#dbe7ff", "#ffffff"),
+        Mesa::Aurora => ("#1b8f7c", "#06242f", "#a8f0d4", "#effff8"),
         Mesa::Caoba => ("#26222a", "#08070a", "#d9ac5b", "#ffe7b0"),
         Mesa::Terciopelo => ("#26397c", "#090d2b", "#e5c582", "#fff1c9"),
         Mesa::Marmol => ("#f3ead6", "#cdbb94", "#8f6a22", "#6b4c12"),
         Mesa::Prisma => ("#6a35c9", "#150833", "#9beeff", "#ffffff"),
+        Mesa::Estera => ("#1f6b52", "#08281f", "#e8d29a", "#fff3cf"),
+        Mesa::Pano => ("#a3202b", "#4d0a14", "#f3d9a4", "#fff3d2"),
     };
     let mut svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs>
@@ -385,21 +414,260 @@ pub enum Peso {
     Fuerte,
     /// La serifa de los índices.
     Carta,
-    /// No es una letra: el icono del programa, en color.
+    /// No es una letra: el texto es el nombre de un `Dibujo` o de una ficha.
     Dibujo,
+}
+
+/// Lo que se pinta a color y no es una carta.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dibujo {
+    Icono,
+    Bandera,
+    Mina,
+    /// Hacia dónde se pasan las cartas en Corazones, sin elegir y con las tres elegidas.
+    FlechaIzquierda,
+    FlechaArriba,
+    FlechaDerecha,
+    OroIzquierda,
+    OroArriba,
+    OroDerecha,
+    /// Si ya se puede salir con corazones o con picas.
+    CorazonCerrado,
+    CorazonAbierto,
+    PicaCerrada,
+    PicaAbierta,
+}
+
+impl Dibujo {
+    const TODOS: [Dibujo; 13] = [
+        Dibujo::Icono,
+        Dibujo::Bandera,
+        Dibujo::Mina,
+        Dibujo::FlechaIzquierda,
+        Dibujo::FlechaArriba,
+        Dibujo::FlechaDerecha,
+        Dibujo::OroIzquierda,
+        Dibujo::OroArriba,
+        Dibujo::OroDerecha,
+        Dibujo::CorazonCerrado,
+        Dibujo::CorazonAbierto,
+        Dibujo::PicaCerrada,
+        Dibujo::PicaAbierta,
+    ];
+
+    /// Cómo se pide en un `Texto`.
+    pub fn nombre(self) -> &'static str {
+        [
+            "icono",
+            "bandera",
+            "mina",
+            "flecha-izquierda",
+            "flecha-arriba",
+            "flecha-derecha",
+            "flecha-izquierda-oro",
+            "flecha-arriba-oro",
+            "flecha-derecha-oro",
+            "corazon-cerrado",
+            "corazon-abierto",
+            "pica-cerrado",
+            "pica-abierto",
+        ][self as usize]
+    }
+
+    fn svg(self, lado: u32) -> &'static str {
+        match self {
+            Dibujo::Icono if lado <= 32 => include_str!("../recursos/marca/icono-pequeno.svg"),
+            Dibujo::Icono => include_str!("../recursos/marca/icono.svg"),
+            Dibujo::Bandera => include_str!("../recursos/minas/bandera.svg"),
+            Dibujo::Mina => include_str!("../recursos/minas/mina.svg"),
+            Dibujo::FlechaIzquierda => include_str!("../recursos/bazas/flecha-izquierda.svg"),
+            Dibujo::FlechaArriba => include_str!("../recursos/bazas/flecha-arriba.svg"),
+            Dibujo::FlechaDerecha => include_str!("../recursos/bazas/flecha-derecha.svg"),
+            Dibujo::OroIzquierda => include_str!("../recursos/bazas/flecha-izquierda-oro.svg"),
+            Dibujo::OroArriba => include_str!("../recursos/bazas/flecha-arriba-oro.svg"),
+            Dibujo::OroDerecha => include_str!("../recursos/bazas/flecha-derecha-oro.svg"),
+            Dibujo::CorazonCerrado => include_str!("../recursos/bazas/corazon-cerrado.svg"),
+            Dibujo::CorazonAbierto => include_str!("../recursos/bazas/corazon-abierto.svg"),
+            Dibujo::PicaCerrada => include_str!("../recursos/bazas/pica-cerrado.svg"),
+            Dibujo::PicaAbierta => include_str!("../recursos/bazas/pica-abierto.svg"),
+        }
+    }
 }
 
 /// El icono del programa, a color y al tamaño justo.
 pub fn icono_del_programa(lado: u32) -> Pixmap {
-    let svg = if lado <= 32 {
-        include_str!("../recursos/marca/icono-pequeno.svg")
-    } else {
-        include_str!("../recursos/marca/icono.svg")
-    };
-    let arbol = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("el icono es correcto");
-    let mut p = Pixmap::new(lado.max(1), lado.max(1)).expect("el icono cabe en memoria");
-    let e = lado as f32 / arbol.size().width();
-    resvg::render(&arbol, Transform::from_scale(e, e), &mut p.as_mut());
+    dibujar(Dibujo::Icono, lado)
+}
+
+/// Los dibujos de las fichas del Mahjong, en el orden de `Ficha::cara`.
+const FICHAS: [(&str, &str); CARAS] = [
+    ("caracter-1", include_str!("../recursos/mahjong/caracter-1.svg")),
+    ("caracter-2", include_str!("../recursos/mahjong/caracter-2.svg")),
+    ("caracter-3", include_str!("../recursos/mahjong/caracter-3.svg")),
+    ("caracter-4", include_str!("../recursos/mahjong/caracter-4.svg")),
+    ("caracter-5", include_str!("../recursos/mahjong/caracter-5.svg")),
+    ("caracter-6", include_str!("../recursos/mahjong/caracter-6.svg")),
+    ("caracter-7", include_str!("../recursos/mahjong/caracter-7.svg")),
+    ("caracter-8", include_str!("../recursos/mahjong/caracter-8.svg")),
+    ("caracter-9", include_str!("../recursos/mahjong/caracter-9.svg")),
+    ("circulo-1", include_str!("../recursos/mahjong/circulo-1.svg")),
+    ("circulo-2", include_str!("../recursos/mahjong/circulo-2.svg")),
+    ("circulo-3", include_str!("../recursos/mahjong/circulo-3.svg")),
+    ("circulo-4", include_str!("../recursos/mahjong/circulo-4.svg")),
+    ("circulo-5", include_str!("../recursos/mahjong/circulo-5.svg")),
+    ("circulo-6", include_str!("../recursos/mahjong/circulo-6.svg")),
+    ("circulo-7", include_str!("../recursos/mahjong/circulo-7.svg")),
+    ("circulo-8", include_str!("../recursos/mahjong/circulo-8.svg")),
+    ("circulo-9", include_str!("../recursos/mahjong/circulo-9.svg")),
+    ("bambu-1", include_str!("../recursos/mahjong/bambu-1.svg")),
+    ("bambu-2", include_str!("../recursos/mahjong/bambu-2.svg")),
+    ("bambu-3", include_str!("../recursos/mahjong/bambu-3.svg")),
+    ("bambu-4", include_str!("../recursos/mahjong/bambu-4.svg")),
+    ("bambu-5", include_str!("../recursos/mahjong/bambu-5.svg")),
+    ("bambu-6", include_str!("../recursos/mahjong/bambu-6.svg")),
+    ("bambu-7", include_str!("../recursos/mahjong/bambu-7.svg")),
+    ("bambu-8", include_str!("../recursos/mahjong/bambu-8.svg")),
+    ("bambu-9", include_str!("../recursos/mahjong/bambu-9.svg")),
+    ("este", include_str!("../recursos/mahjong/este.svg")),
+    ("sur", include_str!("../recursos/mahjong/sur.svg")),
+    ("oeste", include_str!("../recursos/mahjong/oeste.svg")),
+    ("norte", include_str!("../recursos/mahjong/norte.svg")),
+    ("rojo", include_str!("../recursos/mahjong/rojo.svg")),
+    ("verde", include_str!("../recursos/mahjong/verde.svg")),
+    ("blanco", include_str!("../recursos/mahjong/blanco.svg")),
+    ("ciruelo", include_str!("../recursos/mahjong/ciruelo.svg")),
+    ("orquidea", include_str!("../recursos/mahjong/orquidea.svg")),
+    ("crisantemo", include_str!("../recursos/mahjong/crisantemo.svg")),
+    ("loto", include_str!("../recursos/mahjong/loto.svg")),
+    ("primavera", include_str!("../recursos/mahjong/primavera.svg")),
+    ("verano", include_str!("../recursos/mahjong/verano.svg")),
+    ("otono", include_str!("../recursos/mahjong/otono.svg")),
+    ("invierno", include_str!("../recursos/mahjong/invierno.svg")),
+];
+
+/// Lo que se añade al nombre de una ficha para pedirla con las tintas claras.
+const CLARA: &str = "-clara";
+/// Cada tinta de `herramientas/fichas.py`, y la que lleva en las fichas negras.
+const TINTAS_CLARAS: [(&str, &str); 5] = [
+    ("#1c1f2b", "#f4e7c4"),
+    ("#1d4e9e", "#6db4ff"),
+    ("#14713f", "#52d784"),
+    ("#c2272d", "#ff6257"),
+    ("#fdf6e4", "#16141a"),
+];
+
+/// De qué son las fichas del Mahjong y cómo va su dibujo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fichas {
+    Marfil,
+    Ebano,
+    Pastel,
+    Grandes,
+}
+
+impl Fichas {
+    pub const TODAS: [Fichas; 4] = [Fichas::Marfil, Fichas::Ebano, Fichas::Pastel, Fichas::Grandes];
+
+    pub fn nombre(self) -> &'static str {
+        ["Marfil", "Ébano", "Pastel", "Letra grande"][self as usize]
+    }
+
+    /// Cómo se escribe en los ajustes.
+    pub(crate) fn clave(self) -> &'static str {
+        ["marfil", "ébano", "pastel", "grandes"][self as usize]
+    }
+
+    pub(crate) fn oscuras(self) -> bool {
+        self == Fichas::Ebano
+    }
+
+    /// El color de la cara. En las de color pastel, cada familia lleva el suyo.
+    pub(crate) fn cara(self, ficha: Ficha) -> [f32; 3] {
+        match self {
+            Fichas::Marfil => [1.0, 0.972, 0.902],
+            Fichas::Ebano => [0.120, 0.112, 0.130],
+            Fichas::Grandes => [1.0, 0.962, 0.862],
+            Fichas::Pastel => [
+                [1.0, 0.945, 0.690],
+                [0.800, 0.900, 1.0],
+                [0.780, 0.945, 0.780],
+                [0.895, 0.845, 1.0],
+                [1.0, 0.820, 0.830],
+                [1.0, 0.985, 0.960],
+                [1.0, 0.985, 0.960],
+            ][ficha.familia()],
+        }
+    }
+
+    /// El de la mitad de abajo.
+    pub(crate) fn base(self, ficha: Ficha) -> [f32; 3] {
+        match self {
+            Fichas::Marfil => [0.090, 0.340, 0.235],
+            Fichas::Ebano => [0.760, 0.560, 0.290],
+            Fichas::Grandes => [0.460, 0.130, 0.100],
+            Fichas::Pastel => self.cara(ficha).map(|c| (c * c * 0.66).min(0.62)),
+        }
+    }
+
+    /// El del número o la letra.
+    pub(crate) fn marca(self) -> [f32; 3] {
+        match self {
+            Fichas::Ebano => [0.95, 0.88, 0.70],
+            Fichas::Grandes => [0.720, 0.090, 0.090],
+            _ => [0.16, 0.19, 0.30],
+        }
+    }
+
+    /// Con qué nombre se pide su dibujo en un `Texto`.
+    pub(crate) fn dibujo(self, ficha: Ficha) -> String {
+        format!("{}{}", dibujo_de_ficha(ficha), if self.oscuras() { CLARA } else { "" })
+    }
+}
+
+/// Con qué nombre se pide el dibujo de una ficha en un `Texto`.
+pub(crate) fn dibujo_de_ficha(ficha: Ficha) -> &'static str {
+    FICHAS[ficha.cara()].0
+}
+
+fn entender(svg: &str) -> usvg::Tree {
+    usvg::Tree::from_str(svg, &usvg::Options::default()).expect("el dibujo es correcto")
+}
+
+fn dibujar(dibujo: Dibujo, lado: u32) -> Pixmap {
+    en_un_cuadrado(&entender(dibujo.svg(lado)), lado)
+}
+
+/// Qué ficha es, y si va con las tintas claras de las fichas negras.
+fn cual_ficha(nombre: &str) -> Option<(usize, bool)> {
+    let (corto, clara) = nombre.strip_suffix(CLARA).map_or((nombre, false), |n| (n, true));
+    Some((FICHAS.iter().position(|f| f.0 == corto)?, clara))
+}
+
+pub(crate) fn es_ficha(nombre: &str) -> bool {
+    cual_ficha(nombre).is_some()
+}
+
+/// Las fichas cambian de tamaño con la ventana: se entienden una vez y se pintan muchas.
+fn dibujar_ficha(nombre: &str, lado: u32) -> Option<Pixmap> {
+    static ARBOLES: [[OnceLock<usvg::Tree>; 2]; CARAS] = [const { [const { OnceLock::new() }; 2] }; CARAS];
+    let (i, clara) = cual_ficha(nombre)?;
+    let arbol = ARBOLES[i][usize::from(clara)].get_or_init(|| {
+        let svg = FICHAS[i].1;
+        if !clara {
+            return entender(svg);
+        }
+        entender(&TINTAS_CLARAS.iter().fold(svg.to_owned(), |svg, (de, a)| svg.replace(de, a)))
+    });
+    Some(en_un_cuadrado(arbol, lado))
+}
+
+/// Centrado, y tan grande como quepa.
+fn en_un_cuadrado(arbol: &usvg::Tree, lado: u32) -> Pixmap {
+    let mut p = Pixmap::new(lado.max(1), lado.max(1)).expect("el dibujo cabe en memoria");
+    let (w, h) = (arbol.size().width(), arbol.size().height());
+    let e = lado as f32 / w.max(h);
+    let t = Transform::from_translate((lado as f32 - w * e) / 2.0, (lado as f32 - h * e) / 2.0).pre_scale(e, e);
+    resvg::render(arbol, t, &mut p.as_mut());
     p
 }
 
@@ -420,10 +688,11 @@ pub mod icono {
     pub const MINIMIZAR: char = '\u{E00C}';
     pub const MAXIMIZAR: char = '\u{E00D}';
     pub const RESTAURAR: char = '\u{E00E}';
+    pub const BANDERA: char = '\u{E00F}';
 }
 
 /// En una casilla de 24 × 24, a línea.
-const ICONOS: [&str; 15] = [
+const ICONOS: [&str; 16] = [
     "M12 5v14M5 12h14",
     "M8.5 4.5 4 9l4.5 4.5M4 9h10a5.2 5.2 0 0 1 0 10.4H9",
     "M15.5 4.5 20 9l-4.5 4.5M20 9H10a5.2 5.2 0 0 0 0 10.4h5",
@@ -439,6 +708,7 @@ const ICONOS: [&str; 15] = [
     "M5 12h14",
     "M6.5 5h11A1.5 1.5 0 0 1 19 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 17.5v-11A1.5 1.5 0 0 1 6.5 5Z",
     "M6 8.5h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18v-8A1.5 1.5 0 0 1 6 8.5ZM8.8 5h8.7A1.9 1.9 0 0 1 19.4 6.9v8.4",
+    "M6.5 21V3.8M6.5 4.6c3.6-1.8 7 1.9 11.5.2v8.4c-4.5 1.7-7.9-2-11.5-.2",
 ];
 
 fn icono_de(texto: &str) -> Option<&'static str> {
@@ -536,7 +806,9 @@ impl Letras {
     /// Un texto en blanco sobre nada. La línea de base queda a `cuerpo` del borde de arriba.
     pub fn pintar(&self, texto: &str, cuerpo: f32, peso: Peso) -> Option<Pixmap> {
         if peso == Peso::Dibujo {
-            return Some(icono_del_programa(cuerpo.round() as u32));
+            let lado = cuerpo.round() as u32;
+            let dibujo = Dibujo::TODOS.into_iter().find(|d| d.nombre() == texto);
+            return dibujo.map_or_else(|| dibujar_ficha(texto, lado), |d| Some(dibujar(d, lado)));
         }
         if let Some(d) = icono_de(texto) {
             let lado = cuerpo * 1.25;

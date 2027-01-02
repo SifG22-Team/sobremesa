@@ -121,6 +121,12 @@ impl Azar {
             }
         }
     }
+
+    pub fn barajar<T>(&mut self, cosas: &mut [T]) {
+        for i in (1..cosas.len()).rev() {
+            cosas.swap(i, self.hasta(i + 1));
+        }
+    }
 }
 
 /// Las 52 cartas en orden, por palos.
@@ -130,9 +136,6 @@ pub fn baraja() -> Vec<Carta> {
 
 /// Mezcla las cartas para la partida número `partida`.
 pub fn mezclar(partida: u64, mut cartas: Vec<Carta>) -> Vec<Carta> {
-    let mut azar = Azar::new(partida);
-    for i in (1..cartas.len()).rev() {
-        cartas.swap(i, azar.hasta(i + 1));
-    }
+    Azar::new(partida).barajar(&mut cartas);
     cartas
 }

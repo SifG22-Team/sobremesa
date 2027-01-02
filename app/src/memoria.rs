@@ -29,7 +29,9 @@ impl Carpeta {
     }
 
     pub fn leer(&self, nombre: &str) -> String {
-        self.0.as_ref().and_then(|c| std::fs::read_to_string(c.join(nombre)).ok()).unwrap_or_default()
+        // Si alguien lo ha retocado con otro programa, que una letra rara no haga perderlo todo.
+        let bytes = self.0.as_ref().and_then(|c| std::fs::read(c.join(nombre)).ok()).unwrap_or_default();
+        String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned()
     }
 
     /// Se escribe aparte y se cambia de golpe, para que un apagón no deje el archivo a medias.

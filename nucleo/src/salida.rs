@@ -2,8 +2,8 @@
 //!
 //! Sirve para repartir solo partidas con salida y para avisar cuando ya no la hay.
 
-use crate::partida::{Jugada, Mesa, Partida, Reglas};
-use crate::{busca_solitario, busca_spider};
+use crate::partida::{Jugada, Mesa, Partida, Puntos, Reglas};
+use crate::{busca_blanca, busca_solitario, busca_spider};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Salida {
@@ -27,8 +27,16 @@ pub enum Empeno {
 /// Busca cómo ganar desde `mesa`. Lo deja en cuanto `sigue` diga que no.
 pub fn buscar(mesa: &Mesa, reglas: Reglas, empeno: Empeno, sigue: &dyn Fn() -> bool) -> Salida {
     match (reglas, empeno) {
-        (Reglas::Solitario { robar, .. }, Empeno::Poco) => busca_solitario::buscar(mesa, robar, 30_000, sigue),
-        (Reglas::Solitario { robar, .. }, Empeno::Mucho) => busca_solitario::buscar(mesa, robar, 60_000, sigue),
+        (Reglas::Solitario { robar, puntos }, _) => {
+            let vueltas = match puntos {
+                Puntos::Vegas => (robar as u32 - 1).saturating_sub(mesa.repasos) as u8,
+                _ => busca_solitario::SIN_LIMITE,
+            };
+            let limite = if empeno == Empeno::Poco { 30_000 } else { 60_000 };
+            busca_solitario::buscar(mesa, robar, vueltas, limite, sigue)
+        }
+        (Reglas::CartaBlanca, Empeno::Poco) => busca_blanca::buscar(mesa, 40_000, sigue),
+        (Reglas::CartaBlanca, Empeno::Mucho) => busca_blanca::buscar(mesa, 250_000, sigue),
         (Reglas::Spider { .. }, Empeno::Poco) => busca_spider::buscar(mesa, &[40], 1_000_000, sigue),
         (Reglas::Spider { .. }, Empeno::Mucho) => busca_spider::buscar(mesa, &[40, 200, 800], 6_000_000, sigue),
     }

@@ -1,11 +1,13 @@
 # Licencias de lo que usa Sobremesa
 
-El código, las mesas, los dorsos, el icono, los símbolos de los palos y los sonidos (fabricados por el propio programa) son de SifG22 y se pueden usar con licencia MIT o Apache 2.0, a elegir.
+El código, las mesas, los dorsos, los tableros y las piezas en tres dimensiones, el icono, los símbolos de los palos y los sonidos (fabricados por el propio programa) son de SifG22 y se pueden usar con licencia MIT o Apache 2.0, a elegir.
+También son propios los rivales del Ajedrez, las Damas y el Backgammon. La pequeña red neuronal del Backgammon aprendió jugando contra sí misma (`nucleo/examples/entrena_backgammon.rs`), sin partidas ni datos de nadie.
 No hay código del Solitario de Microsoft, ni dibujos ni sonidos suyos. Lo único de Microsoft es `windows-sys`, la biblioteca libre con la que cualquier programa habla con Windows.
 
 | Qué | Autor | Licencia |
 |---|---|---|
 | [Baraja inglesa](https://commons.wikimedia.org/wiki/File:English_pattern_playing_cards_deck.svg) (las sotas, reinas y reyes; teñidas y sin las esquinas) | Dmitry Fomin | CC0 1.0 (dominio público) |
+| [Fichas de Mahjong](https://github.com/FluffyStuff/riichi-mahjong-tiles) (los caracteres, los vientos y los dragones rojo y verde, con otros colores. Los círculos, los bambúes, el dragón blanco, las flores y las estaciones son propios) | FluffyStuff | CC0 1.0 (dominio público) |
 | [Figtree](https://github.com/erikdkennedy/figtree) (la letra, sin cambios) | © 2022 The Figtree Project Authors | SIL OFL 1.1 (`app/recursos/Figtree-OFL.txt`) |
 | [DM Serif Display](https://github.com/googlefonts/dm-fonts) (los números de las cartas, sin cambios) | © 2014-2018 Adobe, © 2019 Google LLC | SIL OFL 1.1 (`app/recursos/DMSerifDisplay-OFL.txt`) |
 | [cpal](https://github.com/RustAudio/cpal) (llevar el sonido al altavoz) | Los autores de cpal | Apache 2.0 |

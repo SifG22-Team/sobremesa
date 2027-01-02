@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.5.0
+
+De dos juegos a once, con un menú para elegirlos y una guía que enseña a jugar a cada uno.
+
+- Nueve juegos nuevos: Carta blanca, Buscaminas, Corazones, Picas, Mahjong, Ajedrez, Damas, Backgammon y Tintero.
+- Al abrir sale el menú de juegos, con la partida que dejaste a medias en cada uno. Si prefieres seguir con el último, se quita en Opciones.
+- «Aprender»: una partida guiada de cada juego, que explica las reglas según van haciendo falta.
+- El Ajedrez, las Damas y el Backgammon se ven en tres dimensiones, contra el ordenador o entre dos personas, en madera, mármol o metal.
+- El Tintero es nuestro juego de bolas y tinta: dibuja rayas para llevar cada bola al hoyo de su color.
+- El botón derecho ayuda en todos: busca la pareja de una ficha, pone banderas, da una pista o gira el tablero.
+- Dos mesas más, Estera y Paño, y otra Aurora, ahora con luces verdes y violetas.
+- Otro final al ganar: las cartas vuelan en fila y dibujan un ocho.
+- En el Solitario se puede jugar sin reloj y juntar las fichas de Las Vegas de una partida a otra.
+- Arreglado: si cerrabas o cambiabas de partida mientras volaba la última carta, no se apuntaba la victoria.
+- Arreglado: con las reglas de Las Vegas decía «Se puede ganar» sin tener en cuenta cuántas veces se puede dar la vuelta al mazo.
+
+Tus partidas, tus marcas y tus días ganados del Solitario y el Spider siguen como estaban.
+
 ## 0.4.0
 
 Un juego nuevo: el Spider.
