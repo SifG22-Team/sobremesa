@@ -203,3 +203,18 @@ fn la_del_dia_siempre_cuenta() {
     e.orden(Orden::Dia(marcas::hoy()));
     assert!(e.dia.is_none());
 }
+
+/// Desde el menú de juegos, la versión nueva se pone solo con el teclado.
+#[test]
+fn se_actualiza_con_el_teclado_desde_el_inicio() {
+    let mut e = escena(1);
+    al_inicio(&mut e);
+    e.actualizable = true;
+    e.nueva = Some("99.0.0".into());
+    e.orden(Orden::Menu(0));
+    for tecla in [Tecla::Derecha, Tecla::Derecha, Tecla::Arriba, Tecla::Arriba] {
+        assert!(e.teclea(tecla));
+    }
+    e.teclea(Tecla::Entrar);
+    assert!(e.pedidos.contains(&Pedido::Actualizar));
+}

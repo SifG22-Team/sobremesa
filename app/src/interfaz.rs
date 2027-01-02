@@ -582,8 +582,8 @@ impl Escena {
             (Capa::Menu(i), Tecla::Arriba | Tecla::Abajo) => {
                 let lineas = self.lineas_del_menu(i);
                 let n = lineas.len();
-                let paso = if tecla == Tecla::Abajo { 1 } else { n - 1 };
-                let mut en = self.foco.unwrap_or(if paso == 1 { n - 1 } else { 0 });
+                let (paso, desde) = if tecla == Tecla::Abajo { (1, n - 1) } else { (n - 1, 0) };
+                let mut en = self.foco.unwrap_or(desde);
                 for _ in 0..n {
                     en = (en + paso) % n;
                     if lineas[en].as_ref().is_some_and(|l| l.activa) {

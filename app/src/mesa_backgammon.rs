@@ -1287,6 +1287,22 @@ impl MesaDeBackgammon {
         ideas
     }
 
+    /// Lo que no se ve, para saber por qué se ha parado.
+    pub fn por_dentro(&self) -> String {
+        let fuera = |v: &&Vista| fuera_de(v.va.en, sitio(v.quien, v.punto, v.piso));
+        format!(
+            "parados {} rueda {} pausa {} piensa {} por hacer {} quieta {} arrastra {:?} sueltas {:?}",
+            self.parados,
+            self.rueda,
+            self.pausa,
+            self.piensa.is_some(),
+            self.por_hacer.len(),
+            self.quieta(),
+            self.arrastra,
+            self.vistas.iter().filter(fuera).map(|v| (v.quien, v.punto, v.piso, v.va.en)).collect::<Vec<_>>(),
+        )
+    }
+
     pub fn uno_que_mueve(&self) -> u8 {
         self.salidas[0].0
     }

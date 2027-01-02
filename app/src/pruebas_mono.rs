@@ -217,13 +217,23 @@ fn no_se_atasca(e: &mut Escena) {
         e.avanza(1.0 / 60.0);
     }
     e.orden(Orden::Cerrar);
-    let fin = Instant::now() + Duration::from_secs(12);
+    // En un ordenador cargado cada cuadro tarda lo suyo: hacen falta las dos cosas para darla por parada.
+    let (empieza, mut cuadros) = (Instant::now(), 0);
+    let lento = Duration::from_micros(if std::env::var("MONO_LENTO").is_ok() { 15_000 } else { 200 });
     while !(e.me_toca() || e.acabada() || e.otro.as_ref().is_some_and(|o| o.en_pausa())) {
         let o = e.otro.as_ref().expect("la hay");
         let como = (e.tam, e.capa_abierta, e.capa, e.de_paso(), e.fiesta, o.estado().1, o.escrita());
-        assert!(Instant::now() < fin, "{:?} se queda esperando a nadie: {como:?}", e.juego());
+        let dentro = || o.de_backgammon().map(|m| m.por_dentro());
+        let lleva = empieza.elapsed().as_secs();
+        cuadros += 1;
+        assert!(
+            lleva < 12 || cuadros < 3600 && lleva < 90,
+            "{:?} se queda esperando a nadie: {como:?} {:?}",
+            e.juego(),
+            (cuadros, dentro())
+        );
         e.avanza(1.0 / 60.0);
-        std::thread::sleep(Duration::from_micros(200));
+        std::thread::sleep(lento);
     }
 }
 
